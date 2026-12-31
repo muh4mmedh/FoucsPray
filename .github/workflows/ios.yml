@@ -69,6 +69,11 @@ jobs:
           xcrun simctl io "$DEVICE" screenshot shots/2-map.png
           { echo "At the mosque"; plutil -p "$PREFS"; } | tee shots/state.txt
           cp "$PREFS" arrived.plist
+          # The card reads the visit when the app opens.
+          xcrun simctl terminate "$DEVICE" "$APP_ID"
+          xcrun simctl launch "$DEVICE" "$APP_ID"
+          sleep 30
+          xcrun simctl io "$DEVICE" screenshot shots/2b-map-inside.png
           xcrun simctl ui "$DEVICE" appearance dark
           sleep 20
           xcrun simctl io "$DEVICE" screenshot shots/3-map-dark.png
