@@ -1,0 +1,92 @@
+package com.silentpray.silent_pray
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
+
+class MainActivity : FlutterActivity() {
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        val app = applicationContext
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "silent_pray/quiet")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "configure", "status", "restore" -> worker.execute { answer(app, call, result) }
+                    "openShortcuts", "runShortcut" -> result.success(false) // iPhone only.
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun answer(context: Context, call: MethodCall, result: MethodChannel.Result) {
+        val main = Handler(Looper.getMainLooper())
+        try {
+            val store = Store(context)
+            when (call.method) {
+                "configure" -> configure(context, store, call)
+                "restore" -> synchronized(Store.lock) { Sound(context, store).run(store.visit.turnSoundBackOn()) }
+            }
+            val status = synchronized(Store.lock) { status(context, store) }
+            main.post { result.success(status) }
+        } catch (e: WatchError) {
+            main.post { result.error(e.code, e.message, null) }
+        } catch (e: Exception) {
+            main.post { result.error("watch_failed", e.message, null) }
+        }
+    }
+
+    private fun configure(context: Context, store: Store, call: MethodCall) {
+        val places = call.argument<List<Map<String, Any>>>("places")!!.map {
+            Place(
+                it["id"] as String,
+                it["name"] as String,
+                (it["lat"] as Number).toDouble(),
+                (it["lng"] as Number).toDouble(),
+                (it["radius"] as Number).toFloat(),
+            )
+        }.distinctBy { it.id }
+        val mode = call.argument<String>("mode")!!
+        val fences = Fences(context, store)
+        synchronized(Store.lock) {
+            // Saved first, so the list is kept even when watching fails below.
+            store.places = places
+            val sound = Sound(context, store)
+            sound.run(store.visit.keepOnly(places.map { it.id }.toSet()))
+            sound.changeMode(mode)
+            store.watching = 0
+            if (places.isEmpty()) fences.remove()
+        }
+        if (places.isEmpty()) return
+        fences.check()
+        // Outside the lock: finding the position can take seconds.
+        val centre = fences.locate() ?: throw WatchError("watch_failed", "Could not find your location.")
+        synchronized(Store.lock) { fences.register(centre) }
+    }
+
+    private fun status(context: Context, store: Store): Map<String, Any?> {
+        val visit = store.visit
+        // Geofences stop working without the permission or with location off.
+        val working = try {
+            Fences(context, store).check()
+            true
+        } catch (_: WatchError) {
+            false
+        }
+        return mapOf(
+            "watching" to if (working) store.watching else 0,
+            "insideName" to store.places.firstOrNull { it.id in visit.inside }?.name,
+            "quieted" to visit.quieted,
+            "lat" to store.centre?.first,
+            "lng" to store.centre?.second,
+        )
+    }
+
+    private companion object {
+        val worker = Executors.newSingleThreadExecutor()
+    }
+}
