@@ -38,7 +38,7 @@ No public Apple way for an app to change silent mode or Do Not Disturb was found
 - **Places:** OpenStreetMap data packed inside the app, so finding places works offline and sends no location to a server. Credit OpenStreetMap in the app (its licence requires it).
 - **Map background:** from a provider that allows app use. OpenStreetMap's own public map server is not meant for this. The provider can see which area is being viewed.
 - **Privacy:** no account. Religion, added places and location history stay on the phone.
-- **Versions:** aim for Android 7 and iOS 15 or newer. Confirm against the Flutter version used.
+- **Versions:** Android 7 or newer, and iOS 15.5 or newer because the map needs it.
 - **Google Play services:** needed on Android for arrival detection, so recent Huawei phones are not covered at first.
 
 ## Not in the first version
