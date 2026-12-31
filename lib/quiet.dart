@@ -27,7 +27,8 @@ class QuietStatus {
   final double? lng;
 }
 
-/// code is location_permission, location_off or watch_failed.
+/// code is location_permission, location_off, location_accuracy (Android) or
+/// watch_failed.
 class QuietException implements Exception {
   const QuietException(this.code);
 
@@ -62,6 +63,9 @@ class Quiet {
   Future<QuietStatus?> status() => _status('status');
 
   Future<QuietStatus?> restore() => _status('restore');
+
+  /// Android: asks to turn on location, with Google's Location Accuracy.
+  Future<bool> turnOnLocation() => _bool('turnOnLocation');
 
   Future<bool> openShortcuts() => _bool('openShortcuts');
 

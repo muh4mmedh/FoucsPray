@@ -114,7 +114,9 @@ class Fences(private val context: Context, private val store: Store) {
         } catch (e: Exception) {
             val api = (e.cause ?: e) as? ApiException
             if (api?.statusCode == GeofenceStatusCodes.GEOFENCE_NOT_AVAILABLE) {
-                throw WatchError("location_off", "Location is turned off or not precise enough.")
+                // With location itself on, Google's Location Accuracy setting is off.
+                val code = if (locationOn()) "location_accuracy" else "location_off"
+                throw WatchError(code, "Geofencing is not available.")
             }
             throw WatchError("watch_failed", e.message ?: "Could not watch places.")
         }

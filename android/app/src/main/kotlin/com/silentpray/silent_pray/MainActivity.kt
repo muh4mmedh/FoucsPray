@@ -1,8 +1,14 @@
 package com.silentpray.silent_pray
 
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import com.google.android.gms.common.api.ResolvableApiException
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.LocationSettingsRequest
+import com.google.android.gms.location.Priority
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -10,6 +16,8 @@ import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
+    private var turnOnResult: MethodChannel.Result? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val app = applicationContext
@@ -17,10 +25,38 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "configure", "status", "restore" -> worker.execute { answer(app, call, result) }
+                    "turnOnLocation" -> turnOnLocation(result)
                     "openShortcuts", "runShortcut" -> result.success(false) // iPhone only.
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    /** Shows Google's own dialog that turns on location and Location Accuracy. */
+    private fun turnOnLocation(result: MethodChannel.Result) {
+        val request = LocationSettingsRequest.Builder()
+            .addLocationRequest(LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 10_000).build())
+            .setAlwaysShow(true)
+            .build()
+        LocationServices.getSettingsClient(this).checkLocationSettings(request)
+            .addOnSuccessListener { result.success(true) }
+            .addOnFailureListener { error ->
+                try {
+                    (error as ResolvableApiException).startResolutionForResult(this, TURN_ON_LOCATION)
+                    turnOnResult?.success(false)
+                    turnOnResult = result
+                } catch (_: Exception) {
+                    result.success(false) // No dialog on this phone.
+                }
+            }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != TURN_ON_LOCATION) return
+        turnOnResult?.success(resultCode == RESULT_OK)
+        turnOnResult = null
     }
 
     private fun answer(context: Context, call: MethodCall, result: MethodChannel.Result) {
@@ -88,5 +124,6 @@ class MainActivity : FlutterActivity() {
 
     private companion object {
         val worker = Executors.newSingleThreadExecutor()
+        const val TURN_ON_LOCATION = 71
     }
 }

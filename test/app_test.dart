@@ -307,6 +307,7 @@ void main() {
                   onRetry: () {},
                   onDoNotDisturb: () {},
                   onSetUp: () {},
+                  onTurnOnLocation: () {},
                 ),
               ),
             ),

@@ -216,6 +216,11 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
+  Future<void> _turnOnLocation() async {
+    await _quiet.turnOnLocation();
+    await _sync();
+  }
+
   Future<void> _turnOnDoNotDisturb() async {
     final messenger = ScaffoldMessenger.of(context);
     if (!await _quiet.runShortcut()) {
@@ -480,26 +485,28 @@ class _MapScreenState extends State<MapScreen> {
                   onUserLocationUpdated: (location) =>
                       _centreOnce(location.position),
                 ),
-                SafeArea(
-                  bottom: false,
-                  child: Padding(
-                    padding: const EdgeInsets.all(kGap),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        _MapButton(
-                          icon: Icons.settings_outlined,
-                          label: 'Settings',
-                          onPressed: () =>
-                              _push(SettingsScreen(settings: _settings)),
-                        ),
-                        const Spacer(),
-                        _MapButton(
-                          icon: Icons.my_location,
-                          label: 'Show my location',
-                          onPressed: _locate,
-                        ),
-                      ],
+                Positioned.fill(
+                  child: SafeArea(
+                    bottom: false,
+                    child: Padding(
+                      padding: const EdgeInsets.all(kGap),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          _MapButton(
+                            icon: Icons.settings_outlined,
+                            label: 'Settings',
+                            onPressed: () =>
+                                _push(SettingsScreen(settings: _settings)),
+                          ),
+                          const Spacer(),
+                          _MapButton(
+                            icon: Icons.my_location,
+                            label: 'Show my location',
+                            onPressed: _locate,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -535,6 +542,7 @@ class _MapScreenState extends State<MapScreen> {
                     onRetry: _loadFailed ? _loadPlaces : _sync,
                     onDoNotDisturb: _turnOnDoNotDisturb,
                     onSetUp: () => _push(const IphoneSetupScreen()),
+                    onTurnOnLocation: _turnOnLocation,
                   ),
                 ),
               ),
@@ -558,6 +566,7 @@ class StatusCard extends StatelessWidget {
     required this.onRetry,
     required this.onDoNotDisturb,
     required this.onSetUp,
+    required this.onTurnOnLocation,
     this.error,
     this.loading = false,
     this.loadFailed = false,
@@ -582,6 +591,7 @@ class StatusCard extends StatelessWidget {
   final VoidCallback onRetry;
   final VoidCallback onDoNotDisturb;
   final VoidCallback onSetUp;
+  final VoidCallback onTurnOnLocation;
 
   @override
   Widget build(BuildContext context) {
@@ -640,8 +650,15 @@ class StatusCard extends StatelessWidget {
     } else if (locationOff || error == 'location_off') {
       icon = Icons.location_off_outlined;
       title = 'Location is off';
-      detail = 'Turn on location on your phone, then try again.';
-      actions = [button('Try again', onRetry)];
+      detail = 'The app cannot notice when you arrive.';
+      actions = iPhone
+          ? [button('Try again', onRetry)]
+          : [button('Turn on location', onTurnOnLocation)];
+    } else if (error == 'location_accuracy') {
+      icon = Icons.location_searching;
+      title = 'Location Accuracy is off';
+      detail = 'Your phone needs it to notice when you arrive.';
+      actions = [button('Turn on', onTurnOnLocation)];
     } else if (error != null) {
       icon = Icons.error_outline;
       title = 'Could not start watching';
