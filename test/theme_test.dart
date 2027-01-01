@@ -50,7 +50,9 @@ void main() {
       buildTheme(Brightness.dark).colorScheme.primary,
       const Color(0xFF86D9C6),
     );
-    expect(buildTheme(Brightness.light).textTheme.bodyLarge!.fontFamily,
-        'Figtree');
+    expect(
+      buildTheme(Brightness.light).textTheme.bodyLarge!.fontFamily,
+      'Figtree',
+    );
   });
 }

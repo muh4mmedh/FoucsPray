@@ -1,35 +1,42 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' show Point, max;
-import 'dart:ui' as ui;
+import 'dart:math' show Point, max, min;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../map_layers.dart';
 import '../places.dart';
 import '../quiet.dart';
 import '../settings.dart';
 import '../theme.dart';
 import 'iphone_setup_screen.dart';
+import 'panel.dart';
 import 'permission_screen.dart';
 import 'settings_screen.dart';
 
 const _placesAsset = 'assets/places_lk.json';
 const _mapHost = 'tiles.openfreemap.org';
-const _lightStyle = 'https://tiles.openfreemap.org/styles/liberty';
-const _darkStyle = 'https://tiles.openfreemap.org/styles/dark';
+const _lightStyle = 'https://tiles.openfreemap.org/styles/positron';
+const _darkStyle = 'https://tiles.openfreemap.org/styles/fiord';
 
 /// The whole of Sri Lanka, shown until the user's location is known.
 const _sriLanka = CameraPosition(target: LatLng(7.87, 80.77), zoom: 6.3);
 
-const _source = 'places';
-const _clusters = 'clusters';
-const _counts = 'cluster-counts';
-const _pins = 'pins';
-const _pinImage = 'pin';
+/// The room the pill and the settings button take under the status bar.
+const _topBar = 68.0;
+
+/// Opens outside the app.
+Uri directionsUri(Place place, {required bool iPhone}) => iPhone
+    ? Uri.parse('https://maps.apple.com/?daddr=${place.lat},${place.lng}')
+    : Uri.parse(
+        'https://www.google.com/maps/dir/?api=1'
+        '&destination=${place.lat},${place.lng}',
+      );
 
 class MapScreen extends StatefulWidget {
   const MapScreen({super.key, required this.settings});
@@ -59,6 +66,22 @@ class _MapScreenState extends State<MapScreen> {
   // "Not now" on the battery card holds until the app is started again.
   static bool _batteryLater = false;
   bool _offline = false;
+
+  /// Where the person is, as last heard from the map or the phone side.
+  ({double lat, double lng})? _here;
+  ({double lat, double lng})? _phoneHere;
+
+  /// The places of the main religion, and the nearest of them.
+  List<Place> _main = const [];
+  List<Place> _near = const [];
+  String? _selectedId;
+  bool _listOpen = false;
+
+  /// The place drawn with the heavier border, and a size still being chosen.
+  (String, int, bool)? _focused;
+  (String, int)? _sizing;
+
+  double _panelHeight = 0;
 
   MapLibreMapController? _map;
   bool _styleReady = false;
@@ -112,7 +135,10 @@ class _MapScreenState extends State<MapScreen> {
     try {
       final places = parsePlaces(await rootBundle.loadString(_placesAsset));
       if (!mounted) return;
-      setState(() => _places = places);
+      setState(() {
+        _places = places;
+        _findMain();
+      });
     } catch (error) {
       debugPrint('Could not load places: $error');
       if (mounted) setState(() => _loadFailed = true);
@@ -123,9 +149,45 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   void _onSettingsChanged() {
-    setState(() {});
+    setState(_findMain);
     _updateMap();
     _sync();
+  }
+
+  void _findMain() {
+    _main = [
+      for (final place in _settings.visiblePlaces(_places ?? const []))
+        if (place.religion == _settings.religion) place,
+    ];
+    _findNear();
+  }
+
+  void _findNear() {
+    final here = _here;
+    _near = here == null
+        ? const []
+        : nearest(_main, here.lat, here.lng, count: 20);
+  }
+
+  /// Takes a newer position. Small wanderings are not worth a new search.
+  void _moved(double lat, double lng) {
+    final old = _here;
+    if (old != null && distanceM(old.lat, old.lng, lat, lng) < 10) return;
+    setState(() {
+      _here = (lat: lat, lng: lng);
+      _findNear();
+    });
+    _afterChange();
+  }
+
+  /// The phone side's position is only news when it differs from its last one.
+  void _heard(QuietStatus? status) {
+    final lat = status?.lat, lng = status?.lng;
+    if (lat == null || lng == null) return;
+    final old = _phoneHere;
+    if (old != null && old.lat == lat && old.lng == lng) return;
+    _phoneHere = (lat: lat, lng: lng);
+    _moved(lat, lng);
   }
 
   /// The phone arrives and leaves while the card is on screen, so ask it often.
@@ -152,11 +214,14 @@ class _MapScreenState extends State<MapScreen> {
         old.watching == status.watching &&
         old.insideName == status.insideName &&
         old.quieted == status.quieted &&
+        old.remind == status.remind &&
         old.lat == status.lat &&
         old.lng == status.lng) {
       return;
     }
     setState(() => _status = status);
+    _heard(status);
+    _afterChange();
   }
 
   Future<void> _onResume() async {
@@ -212,6 +277,7 @@ class _MapScreenState extends State<MapScreen> {
       status = await _quiet.configure(
         _settings.mode,
         _settings.activePlaces(_places!),
+        reminders: _settings.reminderPlaces(_places!),
       );
     } on QuietException catch (e) {
       error = e.code;
@@ -249,8 +315,37 @@ class _MapScreenState extends State<MapScreen> {
       _dndAccess = dndAccess;
       _batteryFree = batteryFree;
     });
-    final lat = status?.lat, lng = status?.lng;
-    if (lat != null && lng != null) await _centreOnce(LatLng(lat, lng));
+    _heard(status);
+    await _afterChange();
+  }
+
+  Future<void> _quietNow() async {
+    try {
+      final status = await _quiet.quietNow();
+      if (mounted && status != null) setState(() => _status = status);
+    } on QuietException {
+      await _sync();
+    }
+  }
+
+  Future<void> _directions(Place place) async {
+    final messenger = ScaffoldMessenger.of(context);
+    var opened = false;
+    try {
+      opened = await launchUrl(
+        directionsUri(place, iPhone: _iPhone),
+        mode: LaunchMode.externalApplication,
+      );
+    } on PlatformException catch (e) {
+      debugPrint('Directions failed: ${e.code}');
+    } on MissingPluginException {
+      // Nothing can open it here.
+    }
+    if (!opened) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not open directions.')),
+      );
+    }
   }
 
   Future<void> _turnSoundBackOn() async {
@@ -293,10 +388,111 @@ class _MapScreenState extends State<MapScreen> {
 
   // Map.
 
-  Future<void> _centreOnce(LatLng target) async {
-    if (_centred || _map == null || !_styleReady) return;
+  Place? _find(String? id) => id == null
+      ? null
+      : (_places ?? const <Place>[])
+            .followedBy(_settings.customPlaces)
+            .where((p) => p.id == id)
+            .firstOrNull;
+
+  /// The place the phone is in, as far as it is on the map.
+  Place? get _insidePlace {
+    final name = _status?.insideName, here = _here;
+    if (name == null || here == null) return null;
+    final named = _settings
+        .visiblePlaces(_places ?? const [])
+        .where((p) => p.title == name)
+        .toList();
+    return nearest(named, here.lat, here.lng).firstOrNull;
+  }
+
+  /// The tapped place, else the one the phone is in, else the nearest.
+  Place? get _focus {
+    final place = _find(_selectedId) ?? _insidePlace ?? _near.firstOrNull;
+    if (place == null) return null;
+    final sizing = _sizing;
+    return place.withRadius(
+      sizing != null && sizing.$1 == place.id
+          ? sizing.$2
+          : _settings.radiusOf(_find(place.id) ?? place),
+    );
+  }
+
+  Future<void> _updateFocus() async {
+    final map = _map;
+    if (map == null || !_layersReady) return;
+    final place = _focus;
+    final off = _settings.offIds;
+    final key = place == null
+        ? null
+        : (place.id, place.radius, off.contains(place.id));
+    if (key == _focused) return;
+    _focused = key;
+    try {
+      await setFocus(map, place, off);
+    } on PlatformException catch (e) {
+      debugPrint('Focus not drawn: ${e.code}');
+    }
+  }
+
+  Future<void> _afterChange() async {
+    await _updateFocus();
+    await _centreOnce();
+  }
+
+  /// The first view: the person and the nearest place, above the panel.
+  Future<void> _centreOnce() async {
+    if (_centred || _here == null || _places == null || !_styleReady) return;
     _centred = true;
-    await _moveTo(target, 13);
+    // The panel has its new height after the next frame.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    await _setInsets();
+    if (!mounted) return;
+    final here = _here!;
+    final first = _near.firstOrNull;
+    if (first == null) {
+      await _moveTo(LatLng(here.lat, here.lng), 14);
+      return;
+    }
+    final size = MediaQuery.sizeOf(context);
+    final free =
+        size.height -
+        MediaQuery.paddingOf(context).top -
+        _topBar -
+        _panelHeight;
+    final view = frame(
+      here.lat,
+      here.lng,
+      first.lat,
+      first.lng,
+      max(100, size.width - 96),
+      // Room for the pin and its name.
+      max(100, free - 96),
+    );
+    await _moveTo(LatLng(view.lat, view.lng), view.zoom);
+  }
+
+  /// Keeps the camera's centre in the part of the map that can be seen.
+  Future<void> _setInsets() async {
+    final map = _map;
+    if (map == null || !_styleReady) return;
+    try {
+      await map.updateContentInsets(
+        EdgeInsets.only(
+          top: MediaQuery.paddingOf(context).top + _topBar,
+          bottom: _panelHeight,
+        ),
+      );
+    } on PlatformException catch (e) {
+      debugPrint('Insets not set: ${e.code}');
+    }
+  }
+
+  void _onPanelHeight(double height) {
+    if (!mounted || height == _panelHeight) return;
+    setState(() => _panelHeight = height);
+    _setInsets();
   }
 
   Future<void> _moveTo(LatLng target, double zoom) async {
@@ -318,13 +514,30 @@ class _MapScreenState extends State<MapScreen> {
     _map = map;
     map.onFeatureTapped.add((point, position, id, layerId, annotation) {
       if (!mounted) return;
-      if (layerId == _clusters) {
+      if (layerId == clusterLayer) {
         final zoom = map.cameraPosition?.zoom ?? _sriLanka.zoom;
         _moveTo(position, zoom + 2);
-      } else if (layerId == _pins) {
-        _showPlace(id);
+      } else if (layerId == pinLayer) {
+        _select(id);
       }
     });
+  }
+
+  void _select(String? id) {
+    setState(() {
+      _selectedId = id;
+      _sizing = null;
+      _listOpen = false;
+    });
+    _updateFocus();
+  }
+
+  /// From the list or the compact row: show it on the map too.
+  Future<void> _pick(Place place) async {
+    _select(place.id);
+    await WidgetsBinding.instance.endOfFrame;
+    final zoom = _map?.cameraPosition?.zoom ?? 0;
+    await _moveTo(LatLng(place.lat, place.lng), max(15, zoom));
   }
 
   Future<void> _onStyleLoaded() async {
@@ -332,71 +545,11 @@ class _MapScreenState extends State<MapScreen> {
     if (map == null || !mounted) return;
     _styleReady = true;
     _layersReady = false;
+    _focused = null;
     final colors = _colors;
     try {
-      await _addPinImage();
-      await map.addSource(
-        _source,
-        GeojsonSourceProperties(
-          data: _geoJson(),
-          cluster: true,
-          clusterRadius: 52,
-          clusterMaxZoom: 13,
-        ),
-      );
-      await map.addCircleLayer(
-        _source,
-        _clusters,
-        CircleLayerProperties(
-          circleColor: _hex(colors.primary),
-          circleRadius: [
-            'step',
-            ['get', 'point_count'],
-            18,
-            50,
-            22,
-            500,
-            27,
-          ],
-          circleStrokeWidth: 3,
-          circleStrokeColor: _hex(colors.onPrimary),
-        ),
-        filter: ['has', 'point_count'],
-      );
-      await map.addSymbolLayer(
-        _source,
-        _counts,
-        SymbolLayerProperties(
-          textField: ['get', 'point_count_abbreviated'],
-          // The OpenFreeMap styles only serve Noto Sans.
-          textFont: ['Noto Sans Bold'],
-          textSize: 14,
-          textColor: _hex(colors.onPrimary),
-          textAllowOverlap: true,
-          textIgnorePlacement: true,
-        ),
-        filter: ['has', 'point_count'],
-        enableInteraction: false,
-      );
-      await map.addSymbolLayer(
-        _source,
-        _pins,
-        const SymbolLayerProperties(
-          iconImage: _pinImage,
-          iconAllowOverlap: true,
-          iconIgnorePlacement: true,
-          iconOpacity: [
-            'case',
-            ['get', 'off'],
-            0.45,
-            1,
-          ],
-        ),
-        filter: [
-          '!',
-          ['has', 'point_count'],
-        ],
-      );
+      await _addPinImages();
+      await addPlaceLayers(map, colors, _geoJson());
       _layersReady = true;
       // Settings or places may have changed while the layers were being added.
       await _updateMap();
@@ -405,54 +558,37 @@ class _MapScreenState extends State<MapScreen> {
       debugPrint('Map layers not added: ${e.code}');
       return;
     }
-    final lat = _status?.lat, lng = _status?.lng;
-    if (lat != null && lng != null) await _centreOnce(LatLng(lat, lng));
+    await _setInsets();
+    await _centreOnce();
   }
 
   /// The colours of the current brightness, not ones part way through the
   /// theme's fade from light to dark.
   ColorScheme get _colors => buildTheme(_brightness!).colorScheme;
 
-  Future<void> _addPinImage() async {
-    final colors = _colors;
-    final ratio = MediaQuery.devicePixelRatioOf(context);
-    final bytes = await renderPin(
-      _settings.religion!.icon,
-      fill: colors.primary,
-      mark: colors.onPrimary,
-      pixelRatio: ratio,
-    );
-    await _map?.addImage(_pinImage, bytes, false, ratio);
-  }
+  Future<void> _addPinImages() => addPinImages(
+    _map!,
+    _settings.religion!,
+    _colors,
+    MediaQuery.devicePixelRatioOf(context),
+  );
 
   Future<void> _updateMap() async {
     if (!mounted || !_layersReady || _map == null) return;
     try {
-      await _addPinImage();
-      await _map?.setGeoJsonSource(_source, _geoJson());
+      await _addPinImages();
+      await setPlaces(_map!, _geoJson());
     } on PlatformException catch (e) {
       debugPrint('Map not updated: ${e.code}');
     }
+    _focused = null;
+    await _updateFocus();
   }
 
-  Map<String, dynamic> _geoJson() {
-    final off = _settings.offIds;
-    return {
-      'type': 'FeatureCollection',
-      'features': [
-        for (final place in _settings.visiblePlaces(_places ?? const []))
-          {
-            'type': 'Feature',
-            'id': place.id,
-            'properties': {'off': off.contains(place.id)},
-            'geometry': {
-              'type': 'Point',
-              'coordinates': [place.lng, place.lat],
-            },
-          },
-      ],
-    };
-  }
+  Map<String, dynamic> _geoJson() => placesGeoJson(
+    _settings.visiblePlaces(_places ?? const []),
+    _settings.offIds,
+  );
 
   Future<void> _locate() async {
     if (_whileUsing == false) {
@@ -466,8 +602,10 @@ class _MapScreenState extends State<MapScreen> {
     } on PlatformException {
       here = null;
     }
-    final lat = _status?.lat, lng = _status?.lng;
-    if (here == null && lat != null && lng != null) here = LatLng(lat, lng);
+    if (!mounted) return;
+    if (here != null) _moved(here.latitude, here.longitude);
+    final known = _here;
+    if (here == null && known != null) here = LatLng(known.lat, known.lng);
     if (here == null) {
       messenger.showSnackBar(
         const SnackBar(content: Text('Your location is not known yet.')),
@@ -475,19 +613,6 @@ class _MapScreenState extends State<MapScreen> {
       return;
     }
     await _moveTo(here, 15);
-  }
-
-  Future<void> _showPlace(String id) async {
-    final place = _settings
-        .visiblePlaces(_places ?? const [])
-        .where((p) => p.id == id)
-        .firstOrNull;
-    if (place == null) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) => PlaceSheet(place: place, settings: _settings),
-    );
   }
 
   Future<void> _addPlace(Point<double> point, LatLng position) async {
@@ -510,354 +635,246 @@ class _MapScreenState extends State<MapScreen> {
     ];
   }
 
+  /// What stands in the way of the nearest place, most urgent first.
+  Trouble? get _trouble {
+    final status = _status;
+    void allow() => _push(PermissionScreen(settings: _settings));
+    if (_places == null && !_loadFailed) {
+      return const Trouble('Loading places', busy: true);
+    }
+    if (_loadFailed) {
+      return Trouble(
+        'Could not load places',
+        actions: [('Try again', _loadPlaces)],
+      );
+    }
+    if (_always == false || _error == 'location_permission') {
+      return Trouble(
+        'Location is not allowed all the time',
+        detail: 'The app cannot notice when you arrive.',
+        icon: Icons.location_disabled_rounded,
+        actions: [('Allow location', allow)],
+      );
+    }
+    if (_locationOn == false || _error == 'location_off') {
+      return Trouble(
+        'Location is off',
+        detail: 'The app cannot notice when you arrive.',
+        icon: Icons.location_off_rounded,
+        actions: [
+          _iPhone
+              ? ('Try again', _sync)
+              : ('Turn on location', _turnOnLocation),
+        ],
+      );
+    }
+    if (_error != null) {
+      return Trouble(
+        'Could not start watching',
+        detail: 'Your places are saved.',
+        actions: [('Try again', _sync)],
+      );
+    }
+    if (_offline) {
+      return const Trouble(
+        'The map needs internet. Quieting still works.',
+        icon: Icons.cloud_off_rounded,
+      );
+    }
+    if (status == null) {
+      return Trouble(
+        'Not watching yet',
+        icon: Icons.info_outline_rounded,
+        actions: [('Try again', _sync)],
+      );
+    }
+    if (status.watching > 0 && _batteryFree == false && !_batteryLater) {
+      return Trouble(
+        'Let the app keep running',
+        detail:
+            'Some phones stop it to save battery. Then it cannot notice when '
+            'you arrive.',
+        icon: Icons.battery_alert_rounded,
+        actions: [
+          ('Allow', _allowBattery),
+          ('Not now', () => setState(() => _batteryLater = true)),
+        ],
+      );
+    }
+    if (_main.isEmpty) {
+      return const Trouble(
+        'No places to watch',
+        detail: 'Hold the map to add one.',
+        icon: Icons.add_location_alt_rounded,
+      );
+    }
+    if (_here == null) {
+      return const Trouble('Finding your location', busy: true);
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final dark = _brightness == Brightness.dark;
     // What the phone really does: without access it can only vibrate.
     final applied = _dndAccess == false ? QuietMode.vibrate : _settings.mode;
+    final trouble = _trouble;
+    final status = _status;
+    final selected = _find(_selectedId);
+    final covered =
+        status != null && (status.quieted || status.insideName != null);
+    final showingList = !covered && selected == null && _listOpen;
+    final size = MediaQuery.sizeOf(context);
+    final top = MediaQuery.paddingOf(context).top;
+    // The pill, the settings button and the location button stay clear.
+    final room = max(160.0, size.height - top - _topBar - 80);
+    final ready =
+        status != null && status.watching > 0 && trouble == null && !covered;
 
-    return Scaffold(
-      body: Column(
-        children: [
-          Expanded(
-            child: Stack(
-              children: [
-                MapLibreMap(
-                  key: ValueKey(_mapGeneration),
-                  styleString: dark ? _darkStyle : _lightStyle,
-                  initialCameraPosition: _sriLanka,
-                  myLocationEnabled: _whileUsing == true,
-                  trackCameraPosition: true,
-                  rotateGesturesEnabled: false,
-                  tiltGesturesEnabled: false,
-                  // No annotation managers: all pins come from one source.
-                  annotationOrder: const [],
-                  attributionButtonPosition:
-                      AttributionButtonPosition.bottomLeft,
-                  onMapCreated: _onMapCreated,
-                  onStyleLoadedCallback: _onStyleLoaded,
-                  onMapLongClick: _addPlace,
-                  onUserLocationUpdated: (location) =>
-                      _centreOnce(location.position),
-                ),
-                Positioned.fill(
-                  child: SafeArea(
-                    bottom: false,
-                    child: Padding(
-                      padding: const EdgeInsets.all(kGap),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          _MapButton(
-                            icon: Icons.settings_outlined,
-                            label: 'Settings',
-                            onPressed: () =>
-                                _push(SettingsScreen(settings: _settings)),
-                          ),
-                          const Spacer(),
-                          _MapButton(
-                            icon: Icons.my_location,
-                            label: 'Show my location',
-                            onPressed: _locate,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          SafeArea(
-            top: false,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: max(160, MediaQuery.sizeOf(context).height * 0.45),
-              ),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(12),
-                child: AnimatedSize(
-                  duration: MediaQuery.disableAnimationsOf(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 200),
-                  alignment: Alignment.topCenter,
-                  child: StatusCard(
-                    religion: _settings.religion!,
-                    mode: applied,
-                    status: _status,
-                    error: _error,
-                    loading: _places == null,
-                    loadFailed: _loadFailed,
-                    needsPermission: _always == false,
-                    locationOff: _locationOn == false,
-                    offline: _offline,
-                    iPhone: _iPhone,
-                    batteryLimited: _batteryFree == false && !_batteryLater,
-                    onAllowBattery: _allowBattery,
-                    onBatteryLater: () => setState(() => _batteryLater = true),
-                    onRestore: _turnSoundBackOn,
-                    onAllow: () => _push(PermissionScreen(settings: _settings)),
-                    onRetry: _loadFailed ? _loadPlaces : _sync,
-                    onDoNotDisturb: _turnOnDoNotDisturb,
-                    onSetUp: () => _push(const IphoneSetupScreen()),
-                    onTurnOnLocation: _turnOnLocation,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
+    final panel = Panel(
+      religion: _settings.religion!,
+      mode: applied,
+      status: status,
+      settings: _settings,
+      trouble: trouble,
+      selected: selected,
+      here: _here,
+      near: _near,
+      listOpen: _listOpen,
+      iPhone: _iPhone,
+      maxHeight: room,
+      maxListHeight: min(room, size.height * 0.65),
+      onHeight: _onPanelHeight,
+      onRestore: _turnSoundBackOn,
+      onQuietNow: _quietNow,
+      onDoNotDisturb: _turnOnDoNotDisturb,
+      onSetUp: () => _push(const IphoneSetupScreen()),
+      onDirections: _directions,
+      onSelect: _pick,
+      onDeselect: () => _select(null),
+      onRemove: (place) {
+        _select(null);
+        _settings.removeCustomPlace(place.id);
+      },
+      onListOpen: (open) => setState(() => _listOpen = open),
+      onSizing: (place, metres) {
+        _sizing = metres == null ? null : (place.id, metres);
+        _updateFocus();
+      },
     );
-  }
-}
 
-/// The card under the map. It shows one state at a time, most urgent first.
-class StatusCard extends StatelessWidget {
-  const StatusCard({
-    super.key,
-    required this.religion,
-    required this.mode,
-    required this.status,
-    required this.onRestore,
-    required this.onAllow,
-    required this.onRetry,
-    required this.onDoNotDisturb,
-    required this.onSetUp,
-    required this.onTurnOnLocation,
-    required this.onAllowBattery,
-    required this.onBatteryLater,
-    this.batteryLimited = false,
-    this.error,
-    this.loading = false,
-    this.loadFailed = false,
-    this.needsPermission = false,
-    this.locationOff = false,
-    this.offline = false,
-    this.iPhone = false,
-  });
+    final style = dark ? const Color(0xFF2C364E) : const Color(0xFFF2F3F0);
 
-  final Religion religion;
-  final QuietMode mode;
-  final QuietStatus? status;
-  final String? error;
-  final bool loading;
-  final bool loadFailed;
-  final bool needsPermission;
-  final bool locationOff;
-  final bool offline;
-  final bool iPhone;
-  final VoidCallback onRestore;
-  final VoidCallback onAllow;
-  final VoidCallback onRetry;
-  final VoidCallback onDoNotDisturb;
-  final VoidCallback onSetUp;
-  final VoidCallback onTurnOnLocation;
-  final bool batteryLimited;
-  final VoidCallback onAllowBattery;
-  final VoidCallback onBatteryLater;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final status = this.status;
-    final inside = status?.insideName;
-
-    var icon = Icons.notifications_off_outlined;
-    String title;
-    String? detail;
-    var actions = <Widget>[];
-    var highlight = false;
-    var busy = false;
-
-    Widget button(String label, VoidCallback onPressed) =>
-        FilledButton(onPressed: onPressed, child: Text(label));
-
-    if (status != null && status.quieted) {
-      highlight = true;
-      final what = switch (mode) {
-        QuietMode.vibrate => 'On vibrate',
-        QuietMode.silent => 'On silent',
-        QuietMode.dnd => 'Do Not Disturb on',
-      };
-      title = inside == null ? what : '$what at $inside';
-      actions = [button('Turn sound back on', onRestore)];
-    } else if (inside != null) {
-      highlight = true;
-      icon = Icons.place_outlined;
-      title = "You're at $inside";
-      if (iPhone) {
-        detail = 'Run your shortcut to turn on Do Not Disturb.';
-        actions = [
-          button('Turn on Do Not Disturb', onDoNotDisturb),
-          TextButton(
-            onPressed: onSetUp,
-            child: const Text('Set up the shortcut'),
-          ),
-        ];
-      } else {
-        detail = 'Your sound is left as it is.';
-      }
-    } else if (loading && !loadFailed) {
-      busy = true;
-      title = 'Loading places';
-    } else if (loadFailed) {
-      icon = Icons.error_outline;
-      title = 'Could not load places';
-      actions = [button('Try again', onRetry)];
-    } else if (needsPermission || error == 'location_permission') {
-      icon = Icons.location_disabled;
-      title = 'Location is not allowed all the time';
-      detail = 'The app cannot notice when you arrive.';
-      actions = [button('Allow location', onAllow)];
-    } else if (locationOff || error == 'location_off') {
-      icon = Icons.location_off_outlined;
-      title = 'Location is off';
-      detail = 'The app cannot notice when you arrive.';
-      actions = iPhone
-          ? [button('Try again', onRetry)]
-          : [button('Turn on location', onTurnOnLocation)];
-    } else if (error != null) {
-      icon = Icons.error_outline;
-      title = 'Could not start watching';
-      detail = 'Your places are saved.';
-      actions = [button('Try again', onRetry)];
-    } else if (offline) {
-      icon = Icons.cloud_off_outlined;
-      title = 'The map needs internet. Quieting still works.';
-    } else if (status == null) {
-      icon = Icons.info_outline;
-      title = 'Not watching yet';
-      actions = [button('Try again', onRetry)];
-    } else if (status.watching == 0) {
-      if (status.lat == null) {
-        busy = true;
-        title = 'Finding your location';
-      } else {
-        title = 'No places to watch';
-        detail = 'Hold the map to add one.';
-      }
-    } else if (batteryLimited) {
-      icon = Icons.battery_alert_outlined;
-      title = 'Let the app keep running';
-      detail =
-          'Some phones stop it to save battery. Then it cannot notice when '
-          'you arrive.';
-      actions = [
-        button('Allow', onAllowBattery),
-        TextButton(onPressed: onBatteryLater, child: const Text('Not now')),
-      ];
-    } else {
-      final count = status.watching;
-      title = count == 1
-          ? 'Watching 1 place'
-          : 'Watching $count ${religion.placesLabel}';
-      detail = 'Hold the map to add a missing place.';
-    }
-
-    return Semantics(
-      liveRegion: true,
-      container: true,
-      child: Card(
-        key: ValueKey(title),
-        color: highlight ? colors.primaryContainer : null,
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox.square(
-                    dimension: 28,
-                    child: busy
-                        ? Padding(
-                            padding: const EdgeInsets.all(3),
-                            child: CircularProgressIndicator(
-                              strokeWidth: 3,
-                              // A still ring when motion is reduced.
-                              value: MediaQuery.disableAnimationsOf(context)
-                                  ? 0.7
-                                  : null,
-                            ),
-                          )
-                        : Icon(icon, size: 28, color: colors.primary),
-                  ),
-                  const SizedBox(width: kGap),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(title, style: theme.textTheme.titleMedium),
-                        if (detail != null) ...[
-                          const SizedBox(height: 4),
-                          Text(detail, style: theme.textTheme.bodyMedium),
-                        ],
+    return PopScope(
+      // Back closes what is open before it leaves the app.
+      canPop: covered || (selected == null && !showingList),
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (selected != null) {
+          _select(null);
+        } else {
+          setState(() => _listOpen = false);
+        }
+      },
+      child: Scaffold(
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: MapLibreMap(
+                key: ValueKey(_mapGeneration),
+                styleString: dark ? _darkStyle : _lightStyle,
+                initialCameraPosition: _sriLanka,
+                myLocationEnabled: _whileUsing == true,
+                trackCameraPosition: true,
+                rotateGesturesEnabled: false,
+                tiltGesturesEnabled: false,
+                // No annotation managers: all pins come from one source.
+                annotationOrder: const [],
+                attributionButtonPosition: AttributionButtonPosition.bottomLeft,
+                attributionButtonMargins: Point(8, _panelHeight + 8),
+                onMapCreated: _onMapCreated,
+                onStyleLoadedCallback: _onStyleLoaded,
+                onMapLongClick: _addPlace,
+                onUserLocationUpdated: (location) => _moved(
+                  location.position.latitude,
+                  location.position.longitude,
+                ),
+              ),
+            ),
+            // Keeps the status bar readable over the map.
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: top + 64,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        style.withValues(alpha: 0.95),
+                        style.withValues(alpha: 0),
                       ],
                     ),
                   ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: top + 8,
+              left: 16,
+              right: 16,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: ready
+                          ? _Pill(
+                              _iPhone
+                                  ? 'Watching for your arrival'
+                                  : 'Ready to go quiet',
+                            )
+                          : null,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  _MapButton(
+                    icon: Icons.settings_rounded,
+                    label: 'Settings',
+                    onPressed: () => _push(SettingsScreen(settings: _settings)),
+                  ),
                 ],
               ),
-              for (final action in actions) ...[
-                const SizedBox(height: 12),
-                action,
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// What a tapped pin shows.
-class PlaceSheet extends StatelessWidget {
-  const PlaceSheet({super.key, required this.place, required this.settings});
-
-  final Place place;
-  final AppSettings settings;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    return SafeArea(
-      child: ListenableBuilder(
-        listenable: settings,
-        builder: (context, _) => SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, kGap),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(place.title, style: text.titleLarge),
-              Text(
-                place.isCustom
-                    ? '${place.religion.singular}, added by you'
-                    : place.religion.singular,
-                style: text.bodyMedium,
-              ),
-              const SizedBox(height: kGap),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Go quiet here'),
-                value: !settings.offIds.contains(place.id),
-                onChanged: (on) => settings.offIds = on
-                    ? settings.offIds.difference({place.id})
-                    : settings.offIds.union({place.id}),
-              ),
-              if (place.isCustom) ...[
-                const SizedBox(height: 8),
-                OutlinedButton(
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                    settings.removeCustomPlace(place.id);
-                  },
-                  child: const Text('Remove'),
+            ),
+            if (!showingList || covered)
+              AnimatedPositioned(
+                duration: motion(context),
+                curve: Curves.easeOut,
+                right: 16,
+                bottom: _panelHeight + 12,
+                child: _MapButton(
+                  icon: Icons.my_location_rounded,
+                  label: 'Show my location',
+                  onPressed: _locate,
                 ),
-              ],
-            ],
-          ),
+              ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: SizedBox(width: double.infinity, child: panel),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -933,58 +950,63 @@ class _MapButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return IconButton(
-      icon: Icon(icon),
-      tooltip: label,
-      onPressed: onPressed,
-      style: IconButton.styleFrom(
-        minimumSize: const Size.square(52),
-        backgroundColor: colors.surfaceContainer,
-        foregroundColor: colors.primary,
-        elevation: 2,
-        shadowColor: Colors.black,
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        shape: BoxShape.circle,
+        boxShadow: kFloatingShadow,
+      ),
+      child: IconButton(
+        icon: Icon(icon),
+        tooltip: label,
+        onPressed: onPressed,
+        style: IconButton.styleFrom(
+          minimumSize: const Size.square(52),
+          backgroundColor: colors.surfaceContainer,
+          foregroundColor: colors.onSurface,
+        ),
       ),
     );
   }
 }
 
-/// A round pin with the religion's icon, as a PNG the map can draw.
-Future<Uint8List> renderPin(
-  IconData icon, {
-  required Color fill,
-  required Color mark,
-  required double pixelRatio,
-}) async {
-  const size = 40.0;
-  final recorder = ui.PictureRecorder();
-  final canvas = Canvas(recorder)..scale(pixelRatio);
-  const centre = Offset(size / 2, size / 2);
-  canvas.drawCircle(centre, size / 2, Paint()..color = mark);
-  canvas.drawCircle(centre, size / 2 - 2.5, Paint()..color = fill);
+/// Says that arriving will be noticed.
+class _Pill extends StatelessWidget {
+  const _Pill(this.label);
 
-  final glyph = TextPainter(
-    text: TextSpan(
-      text: String.fromCharCode(icon.codePoint),
-      style: TextStyle(
-        fontSize: 22,
-        fontFamily: icon.fontFamily,
-        package: icon.fontPackage,
-        color: mark,
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    // A label over the map: it grows with large text, but not without end.
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.3,
+      child: Semantics(
+        liveRegion: true,
+        container: true,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 52),
+          padding: const EdgeInsets.fromLTRB(16, 8, 20, 8),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainer,
+            borderRadius: BorderRadius.circular(26),
+            boxShadow: kFloatingShadow,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.notifications_active_rounded,
+                size: 22,
+                color: colors.primary,
+              ),
+              const SizedBox(width: 10),
+              Flexible(child: Text(label, style: theme.textTheme.titleSmall)),
+            ],
+          ),
+        ),
       ),
-    ),
-    textDirection: TextDirection.ltr,
-  )..layout();
-  glyph.paint(canvas, centre - Offset(glyph.width / 2, glyph.height / 2));
-  glyph.dispose();
-
-  final picture = recorder.endRecording();
-  final pixels = (size * pixelRatio).round();
-  final image = await picture.toImage(pixels, pixels);
-  final data = await image.toByteData(format: ui.ImageByteFormat.png);
-  image.dispose();
-  picture.dispose();
-  return data!.buffer.asUint8List();
+    );
+  }
 }
-
-String _hex(Color color) =>
-    '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';

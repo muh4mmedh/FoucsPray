@@ -75,33 +75,38 @@ const _radius = [
   ['exponential', 2],
   ['zoom'],
   10,
-  ['*', ['get', 'q'], 1024],
+  [
+    '*',
+    ['get', 'q'],
+    1024,
+  ],
   20,
-  ['*', ['get', 'q'], 1048576],
+  [
+    '*',
+    ['get', 'q'],
+    1048576,
+  ],
 ];
 
-CircleLayerProperties _border(
-  ColorScheme colors,
-  double width,
-  double fill,
-) => CircleLayerProperties(
-  circleRadius: _radius,
-  circlePitchAlignment: 'map',
-  circleColor: _hex(colors.primary),
-  circleOpacity: [
-    'case',
-    ['get', 'off'],
-    0,
-    fill,
-  ],
-  circleStrokeWidth: width,
-  circleStrokeColor: [
-    'case',
-    ['get', 'off'],
-    _hex(colors.onSurfaceVariant),
-    _hex(colors.primary),
-  ],
-);
+CircleLayerProperties _border(ColorScheme colors, double width, double fill) =>
+    CircleLayerProperties(
+      circleRadius: _radius,
+      circlePitchAlignment: 'map',
+      circleColor: _hex(colors.primary),
+      circleOpacity: [
+        'case',
+        ['get', 'off'],
+        0,
+        fill,
+      ],
+      circleStrokeWidth: width,
+      circleStrokeColor: [
+        'case',
+        ['get', 'off'],
+        _hex(colors.onSurfaceVariant),
+        _hex(colors.primary),
+      ],
+    );
 
 /// One picture per religion: the main one filled, the others outlined.
 Future<void> addPinImages(

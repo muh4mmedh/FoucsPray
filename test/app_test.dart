@@ -6,10 +6,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:silent_pray/main.dart';
+import 'package:silent_pray/map_layers.dart';
 import 'package:silent_pray/places.dart';
 import 'package:silent_pray/quiet.dart';
 import 'package:silent_pray/screens/iphone_setup_screen.dart';
 import 'package:silent_pray/screens/map_screen.dart';
+import 'package:silent_pray/screens/panel.dart';
 import 'package:silent_pray/screens/permission_screen.dart';
 import 'package:silent_pray/screens/religion_screen.dart';
 import 'package:silent_pray/settings.dart';
@@ -213,7 +215,12 @@ void main() {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
       Quiet.channel,
-      (call) async => {'watching': 99, 'quieted': false},
+      (call) async => {
+        'watching': 99,
+        'quieted': false,
+        'lat': 6.931,
+        'lng': 79.851,
+      },
     );
     addTearDown(() => messenger.setMockMethodCallHandler(Quiet.channel, null));
     final settings = await _settings({'religion': 'islam', 'onboarded': true});
@@ -221,7 +228,7 @@ void main() {
     // The places load on a real isolate, so give it real time between frames.
     for (
       var i = 0;
-      i < 20 && find.textContaining('Watching').evaluate().isEmpty;
+      i < 20 && find.text('Ready to go quiet').evaluate().isEmpty;
       i++
     ) {
       await tester.runAsync(
@@ -231,7 +238,17 @@ void main() {
     }
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byTooltip('Settings'), findsOneWidget);
-    expect(find.text('Watching 99 mosques'), findsOneWidget);
+    expect(find.text('Ready to go quiet'), findsOneWidget);
+    expect(find.text('Nearest mosque'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('More nearby'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('More nearby'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mosques near you'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Mosques near you'), findsNothing);
 
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
@@ -278,7 +295,7 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text("You're at Grand Mosque"), findsNothing);
-    expect(find.text('Watching 99 mosques'), findsOneWidget);
+    expect(find.text('Finding your location'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('pin renders to a PNG', (tester) async {
@@ -336,59 +353,148 @@ void main() {
     expect(find.text('Automatic at a place you visit often'), findsOneWidget);
   });
 
-  testWidgets('status card shows the most urgent state', (tester) async {
+  testWidgets('the panel shows the most urgent state', (tester) async {
     smallPhone(tester);
-    var restored = false;
+    final called = <String>[];
+    final settings = await _settings({'religion': 'islam'});
+    final mosque = parsePlaces(_json).first;
     Future<void> show({
-      QuietStatus? status,
-      bool needsPermission = false,
-      bool batteryLimited = false,
-    }) => tester.pumpWidget(
-      MaterialApp(
-        theme: buildTheme(Brightness.dark),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: StatusCard(
-              religion: Religion.islam,
-              mode: QuietMode.vibrate,
-              status: status,
-              needsPermission: needsPermission,
-              batteryLimited: batteryLimited,
-              onAllowBattery: () {},
-              onBatteryLater: () {},
-              onRestore: () => restored = true,
-              onAllow: () {},
-              onRetry: () {},
-              onDoNotDisturb: () {},
-              onSetUp: () {},
-              onTurnOnLocation: () {},
+      QuietStatus status = const QuietStatus(watching: 99),
+      Trouble? trouble,
+      Place? selected,
+      bool listOpen = false,
+      bool iPhone = false,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: Panel(
+                religion: Religion.islam,
+                mode: QuietMode.vibrate,
+                status: status,
+                settings: settings,
+                trouble: trouble,
+                selected: selected,
+                listOpen: listOpen,
+                iPhone: iPhone,
+                here: (lat: 6.9343, lng: 79.85),
+                near: [mosque],
+                maxHeight: 420,
+                maxListHeight: 370,
+                onRestore: () => called.add('restore'),
+                onQuietNow: () => called.add('quiet'),
+                onDoNotDisturb: () => called.add('dnd'),
+                onSetUp: () {},
+                onDirections: (p) => called.add('go ${p.id}'),
+                onSelect: (p) => called.add('select ${p.id}'),
+                onDeselect: () => called.add('close'),
+                onRemove: (_) {},
+                onListOpen: (open) => called.add('list $open'),
+                onSizing: (_, metres) => called.add('size $metres'),
+              ),
             ),
           ),
         ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+    }
+
+    await show();
+    expect(find.text('Nearest mosque'), findsOneWidget);
+    expect(find.text('480 m'), findsOneWidget);
+    await tap(find.text('Directions'));
+    await tap(find.text('More nearby'));
+    expect(called, ['go n1', 'list true']);
+    await tester.pumpWidget(const SizedBox());
+    await show();
+    // Pulling the handle up opens the list too.
+    await tester.dragFrom(
+      tester.getTopLeft(find.byType(Panel)) + const Offset(160, 12),
+      const Offset(0, -80),
+    );
+    await tester.pumpAndSettle();
+    expect(called.last, 'list true');
+    expect(called, hasLength(3));
+
+    await show(
+      trouble: Trouble(
+        'Location is off',
+        actions: [('Turn on location', () => called.add('on'))],
       ),
     );
+    expect(find.text('Location is off'), findsOneWidget);
+    expect(find.text('Grand Mosque'), findsOneWidget);
+    expect(find.text('Directions'), findsNothing);
 
-    await show(status: const QuietStatus(watching: 99));
-    expect(find.text('Watching 99 mosques'), findsOneWidget);
+    await show(listOpen: true);
+    expect(find.text('Mosques near you'), findsOneWidget);
+    called.clear();
+    await tap(find.byTooltip('Close'));
+    expect(called, ['list false']);
 
-    await show(status: const QuietStatus(watching: 99), needsPermission: true);
-    expect(find.text('Allow location'), findsOneWidget);
-    expect(find.text('Let the app keep running'), findsNothing);
+    await show(selected: mosque, listOpen: true);
+    expect(find.text('Mosque · 480 m'), findsOneWidget);
+    expect(find.text('Circle size'), findsOneWidget);
+    expect(find.text('120 m'), findsOneWidget);
+    expect(find.text('Small circles can miss you indoors.'), findsNothing);
+    called.clear();
+    await tester.ensureVisible(find.byType(Slider));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(Slider), const Offset(-300, 0));
+    await tester.pump();
+    expect(settings.radiusOf(mosque), 50);
+    expect(called.first, startsWith('size '));
+    expect(called.last, 'size null');
+    expect(find.text('Small circles can miss you indoors.'), findsOneWidget);
+    await tap(find.text('Go quiet here'));
+    expect(settings.offIds, {'n1'});
 
-    await show(status: const QuietStatus(watching: 99), batteryLimited: true);
-    expect(find.text('Let the app keep running'), findsOneWidget);
-    expect(find.text('Allow'), findsOneWidget);
-    expect(find.text('Not now'), findsOneWidget);
-    expect(tester.takeException(), isNull);
+    const reminder = QuietStatus(
+      watching: 99,
+      insideName: 'a Buddhist temple',
+      remind: true,
+    );
+    await show(status: reminder, selected: mosque);
+    expect(find.text('You are at a Buddhist temple'), findsOneWidget);
+    expect(find.text('Your sound is on.'), findsOneWidget);
+    called.clear();
+    await tap(find.text('Go quiet until I leave'));
+    expect(called, ['quiet']);
+    await show(status: reminder, iPhone: true);
+    expect(find.text('Turn on Do Not Disturb'), findsOneWidget);
+    expect(find.text('Go quiet until I leave'), findsNothing);
 
     await show(
       status: const QuietStatus(insideName: 'Grand Mosque', quieted: true),
-      needsPermission: true,
+      trouble: const Trouble('Location is off'),
+      selected: mosque,
     );
-    expect(find.text('On vibrate at Grand Mosque'), findsOneWidget);
-    await tester.ensureVisible(find.text('Turn sound back on'));
-    await tester.tap(find.text('Turn sound back on'));
-    expect(restored, isTrue);
-    expect(tester.takeException(), isNull);
+    expect(find.text('You are at Grand Mosque'), findsOneWidget);
+    expect(find.text('Your phone is on vibrate'), findsOneWidget);
+    called.clear();
+    await tap(find.text('Turn sound back on'));
+    expect(called, ['restore']);
+  });
+
+  test('directions open in the phone\'s maps', () {
+    final place = parsePlaces(_json).first;
+    expect(
+      directionsUri(place, iPhone: false).toString(),
+      'https://www.google.com/maps/dir/?api=1&destination=6.93,79.85',
+    );
+    expect(
+      directionsUri(place, iPhone: true).toString(),
+      'https://maps.apple.com/?daddr=6.93,79.85',
+    );
   });
 }

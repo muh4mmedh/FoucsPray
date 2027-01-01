@@ -11,10 +11,9 @@ import 'theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(() async* {
-    yield LicenseEntryWithLineBreaks(
-      ['Figtree'],
-      await rootBundle.loadString('assets/fonts/OFL.txt'),
-    );
+    yield LicenseEntryWithLineBreaks([
+      'Figtree',
+    ], await rootBundle.loadString('assets/fonts/OFL.txt'));
   });
   runApp(SilentPrayApp(settings: await AppSettings.load()));
 }

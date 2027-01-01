@@ -5,7 +5,13 @@ import 'package:material_ui/material_ui.dart';
 
 enum Religion {
   islam('muslim', 'Islam', 'mosques', 'Mosque', Icons.mosque_rounded),
-  christianity('christian', 'Christianity', 'churches', 'Church', Icons.church_rounded),
+  christianity(
+    'christian',
+    'Christianity',
+    'churches',
+    'Church',
+    Icons.church_rounded,
+  ),
   buddhism(
     'buddhist',
     'Buddhism',
@@ -40,8 +46,7 @@ enum Religion {
       this == islam || this == christianity ? singular.toLowerCase() : singular;
 
   /// As a heading: "Mosques".
-  String get title =>
-      placesLabel[0].toUpperCase() + placesLabel.substring(1);
+  String get title => placesLabel[0].toUpperCase() + placesLabel.substring(1);
 }
 
 class Place {
