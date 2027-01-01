@@ -201,25 +201,23 @@ fun observe(
     return Update(result, action, post, next.clocks)
 }
 
-/** [precise]: GPS, else a balanced fix that costs little battery. */
-data class Check(val ms: Long, val precise: Boolean)
-
 private const val REMIND_MS = 60_000L
+private const val REMIND_STILL_MS = 180_000L
 
 /**
- * When and how to look next. The fast, precise checks are for quiet places; reminder places are
- * thousands, so they never ask for more than one balanced fix a minute.
+ * Milliseconds until the next look. Reminder places are thousands, so a city is always near one:
+ * they never ask for more than one fix a minute, and fewer while the phone lies still.
  */
-fun plan(places: List<Place>, lat: Double, lng: Double, movedM: Double, running: Set<String>): Check {
+fun plan(places: List<Place>, lat: Double, lng: Double, movedM: Double, running: Set<String>): Long {
     val (quiet, remind) = places.partition { !it.remind }
     val quietMs = if (quiet.any { it.id in running }) OFTEN_MS else nextCheck(nearestEdgeM(quiet, lat, lng), movedM)
-    if (remind.isEmpty()) return Check(quietMs, true)
-    val remindMs = if (remind.any { it.id in running }) {
-        REMIND_MS
-    } else {
-        maxOf(REMIND_MS, nextCheck(nearestEdgeM(remind, lat, lng), movedM))
+    if (remind.isEmpty()) return quietMs
+    val remindMs = when {
+        remind.any { it.id in running } -> REMIND_MS
+        movedM < 30 -> REMIND_STILL_MS
+        else -> maxOf(REMIND_MS, nextCheck(nearestEdgeM(remind, lat, lng), movedM))
     }
-    return if (quiet.isNotEmpty() && quietMs <= remindMs) Check(quietMs, true) else Check(remindMs, false)
+    return minOf(quietMs, remindMs)
 }
 
 /** Keeps a saved value in memory, so it is read once and written only when it changes. */

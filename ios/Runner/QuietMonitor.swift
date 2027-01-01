@@ -18,6 +18,9 @@ final class QuietMonitor: NSObject, CLLocationManagerDelegate {
     let lat: Double
     let lng: Double
     let radius: Double
+    /// Another religion's place, which only sends a reminder. Missing in lists saved before 0.2.
+    var remind: Bool?
+    var reminds: Bool { remind == true }
   }
 
   // iOS allows 20 regions per app: 19 places and the perimeter.
@@ -81,7 +84,8 @@ final class QuietMonitor: NSObject, CLLocationManagerDelegate {
       else { return nil }
       return Place(
         id: id, name: item["name"] as? String ?? "",
-        lat: lat.doubleValue, lng: lng.doubleValue, radius: radius.doubleValue)
+        lat: lat.doubleValue, lng: lng.doubleValue, radius: radius.doubleValue,
+        remind: item["remind"] as? Bool)
     }
     do {
       try savePlaces()
@@ -120,12 +124,13 @@ final class QuietMonitor: NSObject, CLLocationManagerDelegate {
     let watching =
       hasPermission
       ? manager.monitoredRegions.filter { $0.identifier.hasPrefix(Self.placePrefix) }.count : 0
-    let insideName = inside.last.flatMap { savedPlace($0) }.map { title($0) }
+    let insideName = current.map { title($0) }
     let centre = savedCentre
     return [
       "watching": watching,
       "insideName": insideName as Any? ?? NSNull(),
       "quieted": false,
+      "remind": current?.reminds ?? false,
       "lat": centre?.latitude as Any? ?? NSNull(),
       "lng": centre?.longitude as Any? ?? NSNull(),
     ]
@@ -226,7 +231,7 @@ final class QuietMonitor: NSObject, CLLocationManagerDelegate {
     notifications.removePendingNotificationRequests(withIdentifiers: [Self.arrivalNotification])
     notifications.removeDeliveredNotifications(withIdentifiers: [Self.arrivalNotification])
     self.arrival = nil
-    if Date() < arrival.due, let other = inside.last.flatMap({ savedPlace($0) }) {
+    if Date() < arrival.due, let other = current {
       scheduleArrival(other)
     }
   }
@@ -285,6 +290,12 @@ final class QuietMonitor: NSObject, CLLocationManagerDelegate {
     set { defaults.set(newValue, forKey: "inside") }
   }
 
+  /// The place the person is in. One that goes quiet counts before a reminder place.
+  private var current: Place? {
+    let here = inside.compactMap { savedPlace($0) }
+    return here.last { !$0.reminds } ?? here.last
+  }
+
   /// The arrival reminder of the current visit and when it is delivered.
   private var arrival: (id: String, due: Date)? {
     get {
@@ -304,9 +315,9 @@ final class QuietMonitor: NSObject, CLLocationManagerDelegate {
 
   private func enter(_ id: String) {
     guard !inside.contains(id), let place = savedPlace(id) else { return }
-    let wasOutside = inside.isEmpty
+    let before = current
     inside.append(id)
-    if wasOutside {
+    if before == nil || (before?.reminds == true && !place.reminds) {
       notifications.removeDeliveredNotifications(withIdentifiers: [Self.leftNotification])
       scheduleArrival(place)
     }
@@ -317,7 +328,8 @@ final class QuietMonitor: NSObject, CLLocationManagerDelegate {
     inside = inside.filter { $0 != id }
     guard let arrival = arrival else { return }
     let pending = Date() < arrival.due
-    if let other = inside.last.flatMap({ savedPlace($0) }) {
+    let left = savedPlace(id)
+    if let other = current, !other.reminds || left?.reminds != false {
       // Still in an overlapping place. Do not name the one just left.
       if pending && arrival.id == id { scheduleArrival(other) }
       return
@@ -325,7 +337,7 @@ final class QuietMonitor: NSObject, CLLocationManagerDelegate {
     notifications.removePendingNotificationRequests(withIdentifiers: [Self.arrivalNotification])
     notifications.removeDeliveredNotifications(withIdentifiers: [Self.arrivalNotification])
     self.arrival = nil
-    if !pending, let place = savedPlace(id) {
+    if !pending, let place = left, !place.reminds {
       notify(
         Self.leftNotification, title: "Left \(title(place))",
         body: "Check that Do Not Disturb is off.", trigger: nil)
@@ -336,8 +348,10 @@ final class QuietMonitor: NSObject, CLLocationManagerDelegate {
     arrival = (place.id, Date().addingTimeInterval(Self.arrivalDelay))
     notify(
       // The iOS 27 automation in iphone_setup_screen.dart looks for "Arrived at".
-      Self.arrivalNotification, title: "Arrived at \(title(place))",
-      body: "Tap to turn on Do Not Disturb.",
+      // A reminder place must not start it.
+      Self.arrivalNotification,
+      title: place.reminds ? "You are at \(title(place))" : "Arrived at \(title(place))",
+      body: place.reminds ? "Remember to switch to silent." : "Tap to turn on Do Not Disturb.",
       trigger: UNTimeIntervalNotificationTrigger(timeInterval: Self.arrivalDelay, repeats: false))
   }
 

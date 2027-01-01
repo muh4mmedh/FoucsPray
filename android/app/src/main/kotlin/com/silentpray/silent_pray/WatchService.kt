@@ -37,7 +37,7 @@ class WatchService : Service() {
     private val thread = HandlerThread("watch")
     private val handler by lazy { Handler(thread.looper) }
     private val client by lazy { LocationServices.getFusedLocationProviderClient(this) }
-    private var interval: Check? = null
+    private var interval: Long? = null
     private var last: Fix? = null
     private var clocks = emptyMap<String, Long>()
 
@@ -105,8 +105,7 @@ class WatchService : Service() {
 
     private fun restart() {
         interval = null
-        val reminders = synchronized(Store.lock) { Store(this).places.all { it.remind } }
-        ask(if (reminders) Check(60_000, false) else Check(OFTEN_MS, true))
+        ask(OFTEN_MS)
     }
 
     private fun onFix(fix: Fix) {
@@ -123,19 +122,17 @@ class WatchService : Service() {
         // While a clock runs, look often, so driving past is seen.
         val next = plan(places, fix.lat, fix.lng, moved, clocks.keys)
         // No coordinates: enough to see from a log why a phone did or did not switch.
-        Log.i(TAG, "Fix, accuracy ${fix.accuracyM.toInt()} m, next in ${next.ms / 1000} s")
+        Log.i(TAG, "Fix, accuracy ${fix.accuracyM.toInt()} m, next in ${next / 1000} s")
         ask(next)
     }
 
     @SuppressLint("MissingPermission") // A SecurityException is caught.
-    private fun ask(next: Check) {
+    private fun ask(next: Long) {
         if (next == interval) return
         interval = next
-        // High accuracy for quiet places: a balanced request does not switch GPS on, so it can
-        // miss an arrival, and the position it gives is often too vague to use. A reminder can
-        // stand that, and there are too many reminder places to pay for GPS.
-        val priority = if (next.precise) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY
-        val request = LocationRequest.Builder(priority, next.ms)
+        // Always high accuracy: a balanced request does not switch GPS on. Where nothing else gives
+        // a position no fix ever comes, and every later arrival is missed.
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, next)
             // Fixes that other apps cause are free, so take them as they come.
             .setMinUpdateIntervalMillis(5_000)
             .build()

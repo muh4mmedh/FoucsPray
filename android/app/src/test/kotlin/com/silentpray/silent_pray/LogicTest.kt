@@ -269,17 +269,19 @@ class LogicTest {
         assertEquals(emptyMap<String, Long>(), past.clocks)
     }
 
-    @Test fun reminderPlacesNeverAskForMoreThanABalancedFixAMinute() {
-        assertEquals(Check(60_000, false), plan(listOf(temple), 0.02, 0.0, 100.0, emptySet()))
-        assertEquals(Check(60_000, false), plan(listOf(temple), 0.02, 0.0, 100.0, setOf("t")))
-        assertEquals(Check(300_000, false), plan(listOf(temple), 1.0, 0.0, 100.0, emptySet()))
-        // A quiet place far away does not slow the reminders down, nor make them precise.
+    @Test fun reminderPlacesNeverAskForMoreThanAFixAMinute() {
+        assertEquals(60_000L, plan(listOf(temple), 0.02, 0.0, 100.0, emptySet()))
+        assertEquals(60_000L, plan(listOf(temple), 0.02, 0.0, 100.0, setOf("t")))
+        assertEquals(300_000L, plan(listOf(temple), 1.0, 0.0, 100.0, emptySet()))
+        // A quiet place far away does not slow the reminders down.
         val far = Place("f", "F", 1.0, 0.0, 100f)
-        assertEquals(Check(60_000, false), plan(listOf(far, temple), 0.02, 0.0, 100.0, emptySet()))
-        // Near a quiet place, its own quick precise checks win.
-        assertEquals(Check(20_000, true), plan(listOf(a, temple), 0.0, 0.0, 100.0, emptySet()))
-        assertEquals(Check(20_000, true), plan(listOf(far, temple), 0.02, 0.0, 0.0, setOf("f")))
-        assertEquals(Check(20_000, true), plan(listOf(a), 0.0, 0.0, 100.0, emptySet()))
+        assertEquals(60_000L, plan(listOf(far, temple), 0.02, 0.0, 100.0, emptySet()))
+        // Lying still, the reminders ask less often.
+        assertEquals(180_000L, plan(listOf(far, temple), 0.02, 0.0, 0.0, emptySet()))
+        // Near a quiet place, its own quick checks win.
+        assertEquals(20_000L, plan(listOf(a, temple), 0.0, 0.0, 100.0, emptySet()))
+        assertEquals(20_000L, plan(listOf(far, temple), 0.02, 0.0, 0.0, setOf("f")))
+        assertEquals(20_000L, plan(listOf(a), 0.0, 0.0, 100.0, emptySet()))
     }
 
     @Test fun memoReadsOnceAndWritesOnlyChanges() {
