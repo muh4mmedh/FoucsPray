@@ -13,7 +13,15 @@ const val RINGER_NORMAL = 2
 const val FILTER_ALL = 1
 const val FILTER_PRIORITY = 2
 
-data class Place(val id: String, val name: String, val lat: Double, val lng: Double, val radius: Float)
+/** [remind]: another religion's place, which only sends a reminder. */
+data class Place(
+    val id: String,
+    val name: String,
+    val lat: Double,
+    val lng: Double,
+    val radius: Float,
+    val remind: Boolean = false,
+)
 
 data class Fix(val lat: Double, val lng: Double, val accuracyM: Float, val timeMs: Long)
 
@@ -129,4 +137,100 @@ fun soundToRestore(
     // Do Not Disturb mode never sets the ringer, and some phones report it differently while on.
     if (mode == "dnd") return if (now.filter == applied.filter) now.copy(filter = before.filter) else null
     return if (now == applied) before else null
+}
+
+/** The phone rings aloud: not silenced, not on vibrate, no Do Not Disturb. */
+fun audible(now: SoundState) = now.ringer == RINGER_NORMAL && now.filter <= FILTER_ALL
+
+/**
+ * Where the phone is. Reminder places are kept in [reminding], apart from the visit, until the
+ * person chooses to go quiet there; [chosen] remembers those. [reminded] is the place the reminder
+ * on screen names.
+ */
+data class Presence(
+    val visit: Visit = Visit(),
+    val reminding: Set<String> = emptySet(),
+    val chosen: Set<String> = emptySet(),
+    val reminded: String? = null,
+) {
+    /** The person asked to go quiet at the reminder places they are in. */
+    fun goQuiet(): Pair<Presence, Action> {
+        if (reminding.isEmpty()) return copy(reminded = null) to Action.NONE
+        val action = if (visit.quieted) Action.NONE else Action.QUIET
+        val next = visit.copy(inside = visit.inside + reminding, dismissed = false)
+        return Presence(next, emptySet(), chosen + reminding) to action
+    }
+
+    /** The list of places changed. A place that is no longer quiet by itself is left. */
+    fun keepOnly(places: List<Place>): Pair<Presence, Action> {
+        val (quiet, remind) = places.partition { !it.remind }
+        val all = places.map { it.id }.toSet()
+        val (next, action) = visit.keepOnly(quiet.map { it.id }.toSet() + (chosen intersect all))
+        val still = reminding intersect remind.map { it.id }.toSet()
+        return Presence(next, still, chosen intersect next.inside, reminded?.takeIf { it in still }) to action
+    }
+}
+
+/** What one fix changes. [post]: the place to send a reminder for. */
+data class Update(val presence: Presence, val action: Action, val post: Place?, val clocks: Map<String, Long>)
+
+fun observe(
+    places: List<Place>,
+    presence: Presence,
+    clocks: Map<String, Long>,
+    notHere: Set<String>,
+    audible: Boolean,
+    fix: Fix,
+    dwellMs: Long = DWELL_MS,
+): Update {
+    val next = step(places, presence.visit.inside + presence.reminding, clocks, fix, dwellMs)
+    val arrived = places.filter { it.id in next.arrived }
+    var (visit, action) = presence.visit.arrive(arrived.filter { !it.remind }.map { it.id }.toSet())
+    if (next.left.isNotEmpty()) {
+        val (after, leaving) = visit.leave(next.left)
+        visit = after
+        if (action == Action.NONE) action = leaving
+    }
+    val remind = arrived.filter { it.remind }
+    val reminding = presence.reminding - next.left + remind.map { it.id }
+    // One reminder per visit, and none while at a quiet place.
+    val first = (presence.reminding - notHere).isEmpty() && visit.inside.isEmpty()
+    val post = if (first && audible) remind.firstOrNull { it.id !in notHere } else null
+    val reminded = post?.id ?: presence.reminded?.takeIf { it in reminding && visit.inside.isEmpty() }
+    val result = Presence(visit, reminding, presence.chosen intersect visit.inside, reminded)
+    return Update(result, action, post, next.clocks)
+}
+
+/** [precise]: GPS, else a balanced fix that costs little battery. */
+data class Check(val ms: Long, val precise: Boolean)
+
+private const val REMIND_MS = 60_000L
+
+/**
+ * When and how to look next. The fast, precise checks are for quiet places; reminder places are
+ * thousands, so they never ask for more than one balanced fix a minute.
+ */
+fun plan(places: List<Place>, lat: Double, lng: Double, movedM: Double, running: Set<String>): Check {
+    val (quiet, remind) = places.partition { !it.remind }
+    val quietMs = if (quiet.any { it.id in running }) OFTEN_MS else nextCheck(nearestEdgeM(quiet, lat, lng), movedM)
+    if (remind.isEmpty()) return Check(quietMs, true)
+    val remindMs = if (remind.any { it.id in running }) {
+        REMIND_MS
+    } else {
+        maxOf(REMIND_MS, nextCheck(nearestEdgeM(remind, lat, lng), movedM))
+    }
+    return if (quiet.isNotEmpty() && quietMs <= remindMs) Check(quietMs, true) else Check(remindMs, false)
+}
+
+/** Keeps a saved value in memory, so it is read once and written only when it changes. */
+class Memo<T : Any> {
+    private var value: T? = null
+
+    fun get(read: () -> T): T = value ?: read().also { value = it }
+
+    fun set(next: T, read: () -> T, write: (T) -> Unit) {
+        if (next == get(read)) return
+        write(next)
+        value = next
+    }
 }

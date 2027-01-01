@@ -9,6 +9,9 @@ import org.json.JSONObject
 class Store(context: Context) {
     companion object {
         val lock = Any()
+
+        // One process holds the activity, service and receiver, so one copy serves all three.
+        private val saved = Memo<List<Place>>()
     }
 
     private val prefs = context.getSharedPreferences("silent_pray_native", Context.MODE_PRIVATE)
@@ -19,23 +22,34 @@ class Store(context: Context) {
     }
 
     var places: List<Place>
-        get() {
-            val array = JSONArray(prefs.getString("places", "[]"))
-            return List(array.length()) {
-                val p = array.getJSONObject(it)
-                Place(p.getString("id"), p.getString("name"), p.getDouble("lat"), p.getDouble("lng"), p.getDouble("radius").toFloat())
-            }
+        get() = synchronized(lock) { saved.get(::readPlaces) }
+        set(value) = synchronized(lock) { saved.set(value, ::readPlaces, ::writePlaces) }
+
+    private fun readPlaces(): List<Place> {
+        val array = JSONArray(prefs.getString("places", "[]"))
+        return List(array.length()) {
+            val p = array.getJSONObject(it)
+            Place(
+                p.getString("id"),
+                p.getString("name"),
+                p.getDouble("lat"),
+                p.getDouble("lng"),
+                p.getDouble("radius").toFloat(),
+                p.optBoolean("remind"),
+            )
         }
-        set(value) {
-            val array = JSONArray()
-            for (p in value) {
-                array.put(
-                    JSONObject().put("id", p.id).put("name", p.name).put("lat", p.lat).put("lng", p.lng)
-                        .put("radius", p.radius.toDouble()),
-                )
-            }
-            save { putString("places", array.toString()) }
+    }
+
+    private fun writePlaces(value: List<Place>) {
+        val array = JSONArray()
+        for (p in value) {
+            array.put(
+                JSONObject().put("id", p.id).put("name", p.name).put("lat", p.lat).put("lng", p.lng)
+                    .put("radius", p.radius.toDouble()).put("remind", p.remind),
+            )
         }
+        save { putString("places", array.toString()) }
+    }
 
     /** The mode the user chose. */
     var mode: String
@@ -53,6 +67,24 @@ class Store(context: Context) {
             putBoolean("quieted", value.quieted)
             putBoolean("dismissed", value.dismissed)
         }
+
+    var presence: Presence
+        get() = Presence(visit, strings("reminding"), strings("chosen"), prefs.getString("reminded", null))
+        set(value) {
+            visit = value.visit
+            save {
+                putStringSet("reminding", value.reminding)
+                putStringSet("chosen", value.chosen)
+                putString("reminded", value.reminded)
+            }
+        }
+
+    /** Reminder places the person answered "Not here" to. */
+    var notHere: Set<String>
+        get() = strings("notHere")
+        set(value) = save { putStringSet("notHere", value) }
+
+    private fun strings(key: String) = prefs.getStringSet(key, emptySet())!!.toSet()
 
     /** The mode really used: vibrate when Do Not Disturb access is missing. */
     val appliedMode: String get() = prefs.getString("appliedMode", "vibrate")!!

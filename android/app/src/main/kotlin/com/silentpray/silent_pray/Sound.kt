@@ -25,6 +25,19 @@ class Sound(private val context: Context, private val store: Store) {
         refreshNotification()
     }
 
+    /** Saves where the phone is, changes the sound, and shows or takes away the reminder. */
+    fun apply(presence: Presence, action: Action, post: Place? = null) {
+        store.presence = presence
+        run(presence.visit to action)
+        if (post != null) {
+            notifications.notify(REMINDER_ID, reminder(post))
+        } else if (presence.reminded == null) {
+            notifications.cancel(REMINDER_ID)
+        }
+    }
+
+    fun audible() = audible(read())
+
     /** The user picked another mode: during a visit, undo the old one and apply the new one. */
     fun changeMode(mode: String) {
         val changed = mode != store.mode
@@ -108,12 +121,7 @@ class Sound(private val context: Context, private val store: Store) {
             @Suppress("DEPRECATION")
             Notification.Builder(context).setPriority(Notification.PRIORITY_LOW)
         }
-        builder.setSmallIcon(R.drawable.ic_quiet)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-        context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
-            builder.setContentIntent(PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE))
-        }
+        builder.setOngoing(true).setOnlyAlertOnce(true).dress()
         val visit = store.visit
         if (!visit.quieted) {
             return builder.setContentTitle("Silent Pray is on")
@@ -132,23 +140,57 @@ class Sound(private val context: Context, private val store: Store) {
             val text = "Allow Do Not Disturb access in the app to use $wanted."
             builder.setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
         }
-        val restore = PendingIntent.getBroadcast(
+        return builder.addAction(button("Turn sound back on", EventReceiver.RESTORE)).build()
+    }
+
+    /** Vibrates without a sound: the person is already inside. */
+    private fun reminder(place: Place): Notification {
+        val vibration = longArrayOf(0, 250, 200, 250)
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            val channel = NotificationChannel(REMINDERS, "Reminders", NotificationManager.IMPORTANCE_DEFAULT)
+            channel.setSound(null, null)
+            channel.enableVibration(true)
+            channel.vibrationPattern = vibration
+            notifications.createNotificationChannel(channel)
+            Notification.Builder(context, REMINDERS)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(context).setPriority(Notification.PRIORITY_DEFAULT).setVibrate(vibration)
+        }
+        builder.setContentTitle("You are at ${place.name}")
+            .setContentText("Your sound is on.")
+            .setAutoCancel(true)
+            .dress()
+        return builder
+            .addAction(button("Go quiet", EventReceiver.GO_QUIET))
+            .addAction(button("Not here", EventReceiver.NOT_HERE, place.id))
+            .build()
+    }
+
+    /** The icon, colour and tap every notification of the app has. */
+    private fun Notification.Builder.dress() {
+        setSmallIcon(R.drawable.ic_quiet).setColor(ACCENT)
+        context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
+            setContentIntent(PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE))
+        }
+    }
+
+    private fun button(label: String, action: String, placeId: String? = null): Notification.Action {
+        val intent = Intent(context, EventReceiver::class.java).setAction(action).putExtra(EventReceiver.PLACE, placeId)
+        val send = PendingIntent.getBroadcast(
             context,
             0,
-            Intent(context, EventReceiver::class.java).setAction(EventReceiver.RESTORE),
+            intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return builder.addAction(
-            Notification.Action.Builder(
-                Icon.createWithResource(context, R.drawable.ic_quiet),
-                "Turn sound back on",
-                restore,
-            ).build(),
-        ).build()
+        return Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_quiet), label, send).build()
     }
 
     companion object {
         private const val CHANNEL = "quiet"
+        private const val REMINDERS = "reminders"
+        private const val REMINDER_ID = 2
+        private val ACCENT = 0xFF0E5A4F.toInt()
         const val ID = 1
     }
 }

@@ -37,7 +37,7 @@ class WatchService : Service() {
     private val thread = HandlerThread("watch")
     private val handler by lazy { Handler(thread.looper) }
     private val client by lazy { LocationServices.getFusedLocationProviderClient(this) }
-    private var interval: Long? = null
+    private var interval: Check? = null
     private var last: Fix? = null
     private var clocks = emptyMap<String, Long>()
 
@@ -105,7 +105,8 @@ class WatchService : Service() {
 
     private fun restart() {
         interval = null
-        ask(OFTEN_MS)
+        val reminders = synchronized(Store.lock) { Store(this).places.all { it.remind } }
+        ask(if (reminders) Check(60_000, false) else Check(OFTEN_MS, true))
     }
 
     private fun onFix(fix: Fix) {
@@ -120,19 +121,21 @@ class WatchService : Service() {
         }
         val moved = before?.let { distanceM(it.lat, it.lng, fix.lat, fix.lng) } ?: 0.0
         // While a clock runs, look often, so driving past is seen.
-        val next = if (clocks.isNotEmpty()) OFTEN_MS else nextCheck(nearestEdgeM(places, fix.lat, fix.lng), moved)
+        val next = plan(places, fix.lat, fix.lng, moved, clocks.keys)
         // No coordinates: enough to see from a log why a phone did or did not switch.
-        Log.i(TAG, "Fix, accuracy ${fix.accuracyM.toInt()} m, next in ${next / 1000} s")
+        Log.i(TAG, "Fix, accuracy ${fix.accuracyM.toInt()} m, next in ${next.ms / 1000} s")
         ask(next)
     }
 
     @SuppressLint("MissingPermission") // A SecurityException is caught.
-    private fun ask(next: Long) {
+    private fun ask(next: Check) {
         if (next == interval) return
         interval = next
-        // Always high accuracy: a balanced request does not switch GPS on, so it can miss an
-        // arrival, and the position it gives is often too vague to use.
-        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, next)
+        // High accuracy for quiet places: a balanced request does not switch GPS on, so it can
+        // miss an arrival, and the position it gives is often too vague to use. A reminder can
+        // stand that, and there are too many reminder places to pay for GPS.
+        val priority = if (next.precise) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY
+        val request = LocationRequest.Builder(priority, next.ms)
             // Fixes that other apps cause are free, so take them as they come.
             .setMinUpdateIntervalMillis(5_000)
             .build()
@@ -214,11 +217,9 @@ class WatchService : Service() {
 
         /** Applies one fix to the visit and returns the running clocks. Needs Store.lock. */
         fun follow(context: Context, store: Store, fix: Fix, clocks: Map<String, Long>, dwellMs: Long): Map<String, Long> {
-            val next = step(store.places, store.visit.inside, clocks, fix, dwellMs)
             val sound = Sound(context, store)
-            // Arriving first: moving between overlapping places must not sound in between.
-            if (next.arrived.isNotEmpty()) sound.run(store.visit.arrive(next.arrived))
-            if (next.left.isNotEmpty()) sound.run(store.visit.leave(next.left))
+            val next = observe(store.places, store.presence, clocks, store.notHere, sound.audible(), fix, dwellMs)
+            sound.apply(next.presence, next.action, next.post)
             store.centre = fix.lat to fix.lng
             return next.clocks
         }

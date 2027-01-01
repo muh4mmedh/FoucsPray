@@ -28,6 +28,14 @@ class EventReceiver : BroadcastReceiver() {
         val sound = Sound(context, store)
         when (intent.action) {
             RESTORE -> sound.run(store.visit.turnSoundBackOn())
+            GO_QUIET -> {
+                val (next, action) = store.presence.goQuiet()
+                sound.apply(next, action)
+            }
+            NOT_HERE -> {
+                intent.getStringExtra(PLACE)?.let { store.notHere += it }
+                sound.apply(store.presence.copy(reminded = null), Action.NONE)
+            }
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 // The notification is gone after a restart, while the phone may still be quiet.
                 sound.refreshNotification()
@@ -38,6 +46,9 @@ class EventReceiver : BroadcastReceiver() {
 
     companion object {
         const val RESTORE = "com.silentpray.silent_pray.RESTORE"
+        const val GO_QUIET = "com.silentpray.silent_pray.GO_QUIET"
+        const val NOT_HERE = "com.silentpray.silent_pray.NOT_HERE"
+        const val PLACE = "place"
         private val worker = Executors.newSingleThreadExecutor()
     }
 }

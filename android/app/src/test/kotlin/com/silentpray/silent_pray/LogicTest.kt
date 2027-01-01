@@ -157,4 +157,142 @@ class LogicTest {
         assertTrue(isFresh(fix(0.0, 1_000), 121_000))
         assertFalse(isFresh(fix(0.0, 1_000), 121_001))
     }
+
+    // A temple about 1.1 km north of "a", and one whose circle holds "a".
+    private val temple = Place("t", "T", 0.02, 0.0, 100f, remind = true)
+    private val around = Place("r", "R", 0.0, 0.0, 300f, remind = true)
+
+    private fun look(
+        list: List<Place>,
+        presence: Presence,
+        lat: Double,
+        notHere: Set<String> = emptySet(),
+        audible: Boolean = true,
+        clocks: Map<String, Long> = emptyMap(),
+        timeMs: Long = 0,
+        dwellMs: Long = 0,
+    ) = observe(list, presence, clocks, notHere, audible, fix(lat, timeMs), dwellMs)
+
+    @Test fun reminderPlaceRemindsButDoesNotQuiet() {
+        val there = look(listOf(a, temple), Presence(), 0.02)
+        assertEquals(Action.NONE, there.action)
+        assertEquals(temple, there.post)
+        assertEquals(setOf("t"), there.presence.reminding)
+        assertEquals(Visit(), there.presence.visit)
+        assertEquals("t", there.presence.reminded)
+    }
+
+    @Test fun oneReminderPerVisit() {
+        val other = Place("u", "U", 0.02, 0.0, 200f, remind = true)
+        val list = listOf(temple, other)
+        val first = look(list, Presence(), 0.02)
+        assertNull(look(list, first.presence, 0.02).post)
+        assertEquals("t", look(list, first.presence, 0.02).presence.reminded)
+        val gone = look(list, first.presence, 0.03)
+        assertEquals(Presence(), gone.presence)
+        assertEquals(temple, look(list, gone.presence, 0.02).post)
+    }
+
+    @Test fun noReminderWhenAlreadyQuiet() {
+        assertTrue(audible(normal))
+        assertFalse(audible(vibrate))
+        assertFalse(audible(silent))
+        assertFalse(audible(dnd))
+        val there = look(listOf(temple), Presence(), 0.02, audible = false)
+        assertNull(there.post)
+        assertNull(there.presence.reminded)
+    }
+
+    @Test fun noReminderAfterNotHere() {
+        assertNull(look(listOf(temple), Presence(), 0.02, notHere = setOf("t")).post)
+    }
+
+    @Test fun mosqueAfterReminderStillGoesQuiet() {
+        val list = listOf(a, around)
+        val temple = look(list, Presence(), 0.002)
+        assertEquals(around, temple.post)
+        val mosque = look(list, temple.presence, 0.0)
+        assertEquals(Action.QUIET, mosque.action)
+        assertNull(mosque.post)
+        assertNull(mosque.presence.reminded)
+        assertEquals(setOf("a"), mosque.presence.visit.inside)
+    }
+
+    @Test fun noReminderAtAQuietPlace() {
+        val there = look(listOf(a, around), Presence(), 0.0)
+        assertEquals(Action.QUIET, there.action)
+        assertNull(there.post)
+        // Leaving the mosque restores, though the temple's circle is still around the phone.
+        val quieted = there.presence.copy(visit = there.presence.visit.copy(quieted = true))
+        val left = look(listOf(a, around), quieted, 0.002)
+        assertEquals(Action.RESTORE, left.action)
+        assertEquals(setOf("r"), left.presence.reminding)
+    }
+
+    @Test fun goQuietLastsUntilThePlaceIsLeft() {
+        val there = look(listOf(temple), Presence(), 0.02)
+        val (chosen, action) = there.presence.goQuiet()
+        assertEquals(Action.QUIET, action)
+        assertEquals(setOf("t"), chosen.visit.inside)
+        assertEquals(emptySet<String>(), chosen.reminding)
+        assertNull(chosen.reminded)
+        val quieted = chosen.copy(visit = chosen.visit.copy(quieted = true))
+        // The app sending the list again does not end the visit.
+        assertEquals(quieted to Action.NONE, quieted.keepOnly(listOf(temple)))
+        val stay = look(listOf(temple), quieted, 0.02)
+        assertNull(stay.post)
+        assertEquals(quieted, stay.presence)
+        val gone = look(listOf(temple), quieted, 0.03)
+        assertEquals(Action.RESTORE, gone.action)
+        assertEquals(Presence(), gone.presence)
+        assertEquals(Action.RESTORE, quieted.keepOnly(emptyList()).second)
+    }
+
+    @Test fun switchingAReligionOffWhileInsideRestores() {
+        val quiet = Presence(Visit(setOf("t"), quieted = true))
+        val (next, action) = quiet.keepOnly(listOf(temple))
+        assertEquals(Action.RESTORE, action)
+        assertEquals(Visit(), next.visit)
+    }
+
+    @Test fun twoFixesAMinuteApartArriveAtAReminderPlace() {
+        val first = look(listOf(temple), Presence(), 0.02, timeMs = 1_000, dwellMs = DWELL_MS)
+        assertNull(first.post)
+        val second = look(listOf(temple), first.presence, 0.02, clocks = first.clocks, timeMs = 61_000, dwellMs = DWELL_MS)
+        assertEquals(temple, second.post)
+    }
+
+    @Test fun drivingPastAReminderPlaceSendsNothing() {
+        val first = look(listOf(temple), Presence(), 0.02, dwellMs = DWELL_MS)
+        val past = look(listOf(temple), first.presence, 0.023, clocks = first.clocks, timeMs = 60_000, dwellMs = DWELL_MS)
+        assertNull(past.post)
+        assertEquals(emptyMap<String, Long>(), past.clocks)
+    }
+
+    @Test fun reminderPlacesNeverAskForMoreThanABalancedFixAMinute() {
+        assertEquals(Check(60_000, false), plan(listOf(temple), 0.02, 0.0, 100.0, emptySet()))
+        assertEquals(Check(60_000, false), plan(listOf(temple), 0.02, 0.0, 100.0, setOf("t")))
+        assertEquals(Check(300_000, false), plan(listOf(temple), 1.0, 0.0, 100.0, emptySet()))
+        // A quiet place far away does not slow the reminders down, nor make them precise.
+        val far = Place("f", "F", 1.0, 0.0, 100f)
+        assertEquals(Check(60_000, false), plan(listOf(far, temple), 0.02, 0.0, 100.0, emptySet()))
+        // Near a quiet place, its own quick precise checks win.
+        assertEquals(Check(20_000, true), plan(listOf(a, temple), 0.0, 0.0, 100.0, emptySet()))
+        assertEquals(Check(20_000, true), plan(listOf(far, temple), 0.02, 0.0, 0.0, setOf("f")))
+        assertEquals(Check(20_000, true), plan(listOf(a), 0.0, 0.0, 100.0, emptySet()))
+    }
+
+    @Test fun memoReadsOnceAndWritesOnlyChanges() {
+        var reads = 0
+        val writes = mutableListOf<String>()
+        val memo = Memo<String>()
+        val read = { reads++; "saved" }
+        assertEquals("saved", memo.get(read))
+        assertEquals("saved", memo.get(read))
+        memo.set("saved", read) { writes += it }
+        memo.set("new", read) { writes += it }
+        assertEquals("new", memo.get(read))
+        assertEquals(1, reads)
+        assertEquals(listOf("new"), writes)
+    }
 }

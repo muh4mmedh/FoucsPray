@@ -25,7 +25,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "silent_pray/quiet")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "configure", "status", "restore" -> worker.execute { answer(app, call, result) }
+                    "configure", "status", "restore", "quietNow" -> worker.execute { answer(app, call, result) }
                     "turnOnLocation" -> turnOnLocation(result)
                     "openShortcuts", "runShortcut" -> result.success(false) // iPhone only.
                     else -> result.notImplemented()
@@ -67,6 +67,10 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "configure" -> configure(context, store, call)
                 "restore" -> synchronized(Store.lock) { Sound(context, store).run(store.visit.turnSoundBackOn()) }
+                "quietNow" -> synchronized(Store.lock) {
+                    val (next, action) = store.presence.goQuiet()
+                    Sound(context, store).apply(next, action)
+                }
             }
             val status = synchronized(Store.lock) { status(context, store) }
             main.post { result.success(status) }
@@ -85,14 +89,18 @@ class MainActivity : FlutterActivity() {
                 (it["lat"] as Number).toDouble(),
                 (it["lng"] as Number).toDouble(),
                 (it["radius"] as Number).toFloat(),
+                it["remind"] == true,
             )
         }.distinctBy { it.id }
         val mode = call.argument<String>("mode")!!
         synchronized(Store.lock) {
             // Saved first, so the list is kept even when watching fails below.
             store.places = places
+            // Reminders switched off and on again: "Not here" is forgotten.
+            if (places.none { it.remind }) store.notHere = emptySet()
             val sound = Sound(context, store)
-            sound.run(store.visit.keepOnly(places.map { it.id }.toSet()))
+            val (next, action) = store.presence.keepOnly(places)
+            sound.apply(next, action)
             sound.changeMode(mode)
             if (places.isEmpty()) {
                 WatchService.stop(context)
@@ -111,17 +119,26 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun status(context: Context, store: Store): Map<String, Any?> {
-        val visit = store.visit
+        val presence = store.presence
+        val visit = presence.visit
         val working = WatchService.running && try {
             WatchService.check(context)
             true
         } catch (_: WatchError) {
             false
         }
+        val places = store.places
+        // A quiet place is named before a reminder place the person chose to be quiet at.
+        val visiting = places.filter { it.id in visit.inside }
+        val inside = visiting.firstOrNull { !it.remind }
+            ?: visiting.firstOrNull()
+            ?: places.firstOrNull { it.id in presence.reminding }
+        val remind = visiting.isEmpty() && inside != null && Sound(context, store).audible()
         return mapOf(
-            "watching" to if (working) store.places.size else 0,
-            "insideName" to store.places.firstOrNull { it.id in visit.inside }?.name,
+            "watching" to if (working) places.size else 0,
+            "insideName" to inside?.name,
             "quieted" to visit.quieted,
+            "remind" to remind,
             "lat" to store.centre?.first,
             "lng" to store.centre?.second,
         )
