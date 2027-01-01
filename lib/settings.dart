@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,6 +7,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'places.dart';
 
 enum QuietMode { vibrate, silent, dnd }
+
+/// The circle size slider, in metres.
+const maxRadius = 400;
+const radiusStep = 25;
 
 /// The user's choices, kept on the phone only.
 class AppSettings extends ChangeNotifier {
@@ -18,6 +23,11 @@ class AppSettings extends ChangeNotifier {
   Set<String> _offIds = {};
   List<Place> _customPlaces = [];
   bool _onboarded = false;
+  Set<Religion> _alsoQuiet = {};
+  Map<String, int> _radii = {};
+
+  /// iOS does not watch smaller circles reliably.
+  int get minRadius => defaultTargetPlatform == TargetPlatform.iOS ? 100 : 50;
 
   /// Each value is read on its own, so one damaged entry only resets itself.
   static Future<AppSettings> load() async {
@@ -55,6 +65,29 @@ class AppSettings extends ChangeNotifier {
     }
 
     _onboarded = _prefs.get('onboarded') == true;
+
+    final also = _prefs.get('alsoQuiet');
+    if (also is List) {
+      _alsoQuiet = {
+        for (final r in Religion.values)
+          if (r != _religion && also.contains(r.name)) r,
+      };
+    }
+
+    final radii = _prefs.get('radii');
+    if (radii is String) {
+      try {
+        final map = jsonDecode(radii);
+        if (map is Map<String, dynamic>) {
+          _radii = {
+            for (final MapEntry(:key, :value) in map.entries)
+              if (value is int && value >= 50 && value <= maxRadius) key: value,
+          };
+        }
+      } on FormatException {
+        _radii = {};
+      }
+    }
   }
 
   Religion? get religion => _religion;
@@ -64,6 +97,44 @@ class AppSettings extends ChangeNotifier {
     value == null
         ? _prefs.remove('religion')
         : _prefs.setString('religion', value.name);
+    if (_alsoQuiet.contains(value)) _saveAlsoQuiet(_alsoQuiet);
+    notifyListeners();
+  }
+
+  /// Other religions whose places are quiet too. Never the main one.
+  Set<Religion> get alsoQuiet => Set.unmodifiable(_alsoQuiet);
+  set alsoQuiet(Set<Religion> value) {
+    _saveAlsoQuiet(value);
+    notifyListeners();
+  }
+
+  void _saveAlsoQuiet(Set<Religion> value) {
+    _alsoQuiet = {...value}..remove(_religion);
+    _prefs.setStringList('alsoQuiet', [for (final r in _alsoQuiet) r.name]);
+  }
+
+  /// Circle sizes the user changed, by place id.
+  Map<String, int> get radii => Map.unmodifiable(_radii);
+
+  /// The size used for `place`, which carries its own size.
+  int radiusOf(Place place) {
+    final chosen = _radii[place.id];
+    return chosen == null ? place.radius : max(chosen, minRadius);
+  }
+
+  void setRadius(Place place, int metres) {
+    final value = metres.clamp(minRadius, maxRadius);
+    // A place's own size need not be on a step, so the step next to it counts.
+    if ((value - place.radius).abs() <= radiusStep ~/ 2) {
+      _radii.remove(place.id);
+    } else {
+      _radii[place.id] = value;
+    }
+    _saveRadii();
+  }
+
+  void _saveRadii() {
+    _prefs.setString('radii', jsonEncode(_radii));
     notifyListeners();
   }
 
@@ -102,17 +173,23 @@ class AppSettings extends ChangeNotifier {
 
   void removeCustomPlace(String id) {
     if (_offIds.contains(id)) offIds = offIds.difference({id});
+    if (_radii.remove(id) != null) _saveRadii();
     customPlaces = [
       for (final place in _customPlaces)
         if (place.id != id) place,
     ];
   }
 
-  /// The chosen religion's places plus every place the user added.
+  /// The places of the chosen religions plus every place the user added, each
+  /// with its chosen circle size.
   List<Place> visiblePlaces(List<Place> all) => [
-    for (final place in all)
-      if (place.religion == _religion) place,
-    ..._customPlaces,
+    for (final place in all.followedBy(_customPlaces))
+      if (place.isCustom ||
+          place.religion == _religion ||
+          _alsoQuiet.contains(place.religion))
+        _radii.containsKey(place.id)
+            ? place.withRadius(radiusOf(place))
+            : place,
   ];
 
   List<Place> activePlaces(List<Place> all) => [
