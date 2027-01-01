@@ -4,21 +4,21 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 enum Religion {
-  islam('muslim', 'Islam', 'mosques', 'Mosque', Icons.mosque),
-  christianity('christian', 'Christianity', 'churches', 'Church', Icons.church),
+  islam('muslim', 'Islam', 'mosques', 'Mosque', Icons.mosque_rounded),
+  christianity('christian', 'Christianity', 'churches', 'Church', Icons.church_rounded),
   buddhism(
     'buddhist',
     'Buddhism',
     'Buddhist temples',
     'Buddhist temple',
-    Icons.temple_buddhist,
+    Icons.temple_buddhist_rounded,
   ),
   hinduism(
     'hindu',
     'Hinduism',
     'Hindu temples',
     'Hindu temple',
-    Icons.temple_hindu,
+    Icons.temple_hindu_rounded,
   );
 
   const Religion(
