@@ -45,6 +45,10 @@ No public Apple way for an app to change silent mode or Do Not Disturb was found
 
 Prayer times, accounts, sharing added places with other users, more than one religion at a time.
 
+## Added in 0.2
+
+A circle shows where each place goes quiet, and its size can be changed per place. The nearest place is always shown, with directions. Other religions' places can go quiet too, or send a reminder on arrival (on by default). Android asks for the position at least once a minute, because Google's location service can answer longer requests much later.
+
 ## Known limits
 
 - Counts for Sri Lanka on 2026-12-31: Buddhist 5,088, Hindu 2,117, Christian 909, Muslim 546, and 676 with no religion recorded, which are left out. The mosque count looks low.

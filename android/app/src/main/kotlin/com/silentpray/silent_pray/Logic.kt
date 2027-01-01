@@ -31,6 +31,7 @@ data class Step(val clocks: Map<String, Long>, val arrived: Set<String>, val lef
 const val DWELL_MS = 60_000L
 /** How often to look while moving near a place, and while waiting out [DWELL_MS]. */
 const val OFTEN_MS = 20_000L
+const val CALM_MS = 60_000L
 private const val GOOD_ACCURACY_M = 100
 private const val LEAVE_MARGIN_M = 50
 private const val MAX_AGE_MS = 120_000
@@ -48,13 +49,11 @@ fun distanceM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
 fun nearestEdgeM(places: List<Place>, lat: Double, lng: Double): Double =
     places.minOfOrNull { distanceM(lat, lng, it.lat, it.lng) - it.radius } ?: Double.POSITIVE_INFINITY
 
-/** Milliseconds until the next position is wanted. [movedM]: the distance since the fix before. */
-fun nextCheck(edgeM: Double, movedM: Double): Long = when {
-    edgeM <= 500 && movedM >= 30 -> OFTEN_MS
-    edgeM <= 3_000 -> 60_000
-    // No sooner than the place could be reached at 25 m/s.
-    else -> (edgeM / 25 * 1000).coerceIn(60_000.0, 300_000.0).toLong()
-}
+/**
+ * Milliseconds until the next position is wanted. [movedM]: the distance since the fix before.
+ * Never more than a minute: Google's location service can answer longer requests twice as late.
+ */
+fun nextCheck(edgeM: Double, movedM: Double): Long = if (edgeM <= 500 && movedM >= 30) OFTEN_MS else CALM_MS
 
 fun isFresh(fix: Fix, nowMs: Long) = nowMs - fix.timeMs <= MAX_AGE_MS
 
@@ -201,23 +200,10 @@ fun observe(
     return Update(result, action, post, next.clocks)
 }
 
-private const val REMIND_MS = 60_000L
-private const val REMIND_STILL_MS = 180_000L
-
-/**
- * Milliseconds until the next look. Reminder places are thousands, so a city is always near one:
- * they never ask for more than one fix a minute, and fewer while the phone lies still.
- */
+/** When to look next. Only quiet places get the quick checks: reminder places are thousands. */
 fun plan(places: List<Place>, lat: Double, lng: Double, movedM: Double, running: Set<String>): Long {
-    val (quiet, remind) = places.partition { !it.remind }
-    val quietMs = if (quiet.any { it.id in running }) OFTEN_MS else nextCheck(nearestEdgeM(quiet, lat, lng), movedM)
-    if (remind.isEmpty()) return quietMs
-    val remindMs = when {
-        remind.any { it.id in running } -> REMIND_MS
-        movedM < 30 -> REMIND_STILL_MS
-        else -> maxOf(REMIND_MS, nextCheck(nearestEdgeM(remind, lat, lng), movedM))
-    }
-    return minOf(quietMs, remindMs)
+    val quiet = places.filter { !it.remind }
+    return if (quiet.any { it.id in running }) OFTEN_MS else nextCheck(nearestEdgeM(quiet, lat, lng), movedM)
 }
 
 /** Keeps a saved value in memory, so it is read once and written only when it changes. */

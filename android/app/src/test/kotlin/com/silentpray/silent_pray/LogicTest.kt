@@ -106,10 +106,10 @@ class LogicTest {
         assertEquals(60_000L, nextCheck(3_000.0, 0.0))
     }
 
-    @Test fun checksLessOftenFarAway() {
-        assertEquals(120_040L, nextCheck(3_001.0, 0.0))
-        assertEquals(200_000L, nextCheck(5_000.0, 0.0))
-        assertEquals(300_000L, nextCheck(50_000.0, 500.0))
+    @Test fun checksEveryMinuteFarAway() {
+        assertEquals(60_000L, nextCheck(3_001.0, 0.0))
+        assertEquals(60_000L, nextCheck(5_000.0, 0.0))
+        assertEquals(60_000L, nextCheck(50_000.0, 500.0))
     }
 
     @Test fun arrivesAfterAMinuteInside() {
@@ -272,12 +272,11 @@ class LogicTest {
     @Test fun reminderPlacesNeverAskForMoreThanAFixAMinute() {
         assertEquals(60_000L, plan(listOf(temple), 0.02, 0.0, 100.0, emptySet()))
         assertEquals(60_000L, plan(listOf(temple), 0.02, 0.0, 100.0, setOf("t")))
-        assertEquals(300_000L, plan(listOf(temple), 1.0, 0.0, 100.0, emptySet()))
+        assertEquals(60_000L, plan(listOf(temple), 1.0, 0.0, 100.0, emptySet()))
         // A quiet place far away does not slow the reminders down.
         val far = Place("f", "F", 1.0, 0.0, 100f)
         assertEquals(60_000L, plan(listOf(far, temple), 0.02, 0.0, 100.0, emptySet()))
-        // Lying still, the reminders ask less often.
-        assertEquals(180_000L, plan(listOf(far, temple), 0.02, 0.0, 0.0, emptySet()))
+        assertEquals(60_000L, plan(listOf(far, temple), 0.02, 0.0, 0.0, emptySet()))
         // Near a quiet place, its own quick checks win.
         assertEquals(20_000L, plan(listOf(a, temple), 0.0, 0.0, 100.0, emptySet()))
         assertEquals(20_000L, plan(listOf(far, temple), 0.02, 0.0, 0.0, setOf("f")))
