@@ -102,9 +102,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               Semantics(
                 header: true,
-                child: Text(
+                child: LargeTitle(
                   'Settings',
-                  style: Theme.of(context).textTheme.headlineMedium,
+                  Theme.of(context).textTheme.headlineMedium!,
                 ),
               ),
               ..._religion(context),

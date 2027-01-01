@@ -43,7 +43,7 @@ class IphoneSetupScreen extends StatelessWidget {
           children: [
             Semantics(
               header: true,
-              child: Text('Set up Do Not Disturb', style: text.headlineMedium),
+              child: LargeTitle('Set up Do Not Disturb', text.headlineMedium!),
             ),
             const SizedBox(height: 12),
             Text(

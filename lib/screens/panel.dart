@@ -169,12 +169,7 @@ class Panel extends StatelessWidget {
                   maxHeight: state == 'list' ? maxListHeight : maxHeight,
                 ),
                 child: Padding(
-                  padding: EdgeInsets.only(
-                    top: 10,
-                    bottom: state == 'list'
-                        ? 0
-                        : (bottom + 12 < 30 ? 30 : bottom + 12),
-                  ),
+                  padding: const EdgeInsets.only(top: 10),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -213,8 +208,11 @@ class Panel extends StatelessWidget {
                             child: state == 'list'
                                 ? content
                                 : SingleChildScrollView(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 20,
+                                    padding: EdgeInsets.fromLTRB(
+                                      20,
+                                      0,
+                                      20,
+                                      bottom + 12 < 30 ? 30 : bottom + 12,
                                     ),
                                     child: content,
                                   ),
@@ -238,6 +236,12 @@ class Panel extends StatelessWidget {
     final on = colors.onPrimary;
     final soft = on.withValues(alpha: quietSoft);
     final name = status!.insideName;
+    final back = Text(
+      'The sound comes back when you leave.',
+      style: theme.textTheme.bodyLarge!.copyWith(fontSize: 16, color: soft),
+    );
+    // With large text the button comes before the explanation, to stay in view.
+    final large = MediaQuery.textScalerOf(context).scale(10) > 13;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -253,19 +257,12 @@ class Panel extends StatelessWidget {
                   style: theme.textTheme.labelMedium!.copyWith(color: soft),
                 ),
               const SizedBox(height: 2),
-              Text(switch (mode) {
+              LargeTitle(switch (mode) {
                 QuietMode.vibrate => 'Your phone is on vibrate',
                 QuietMode.silent => 'Your phone is on silent',
                 QuietMode.dnd => 'Do Not Disturb is on',
-              }, style: theme.textTheme.displaySmall!.copyWith(color: on)),
-              const SizedBox(height: 6),
-              Text(
-                'The sound comes back when you leave.',
-                style: theme.textTheme.bodyLarge!.copyWith(
-                  fontSize: 16,
-                  color: soft,
-                ),
-              ),
+              }, theme.textTheme.displaySmall!.copyWith(color: on)),
+              if (!large) ...[const SizedBox(height: 6), back],
             ],
           ),
         ),
@@ -279,6 +276,7 @@ class Panel extends StatelessWidget {
           icon: const Icon(Icons.volume_up_rounded),
           label: const Text('Turn sound back on', textAlign: TextAlign.center),
         ),
+        if (large) ...[const SizedBox(height: 12), back],
       ],
     );
   }
@@ -333,7 +331,7 @@ class Panel extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(title, style: theme.textTheme.headlineSmall),
+              LargeTitle(title, theme.textTheme.headlineSmall!),
               const SizedBox(height: 6),
               Text(detail, style: theme.textTheme.bodyMedium),
             ],
@@ -370,7 +368,7 @@ class Panel extends StatelessWidget {
                       style: text.labelMedium,
                     ),
                     const SizedBox(height: 2),
-                    Text(place.title, style: text.headlineSmall),
+                    LargeTitle(place.title, text.headlineSmall!),
                   ],
                 ),
               ),
@@ -460,7 +458,7 @@ class Panel extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(trouble.title, style: text.titleLarge),
+                      LargeTitle(trouble.title, text.titleLarge!),
                       if (trouble.detail != null) ...[
                         const SizedBox(height: 4),
                         Text(trouble.detail!, style: text.bodyMedium),
@@ -501,12 +499,12 @@ class Panel extends StatelessWidget {
       children: [
         Text('Nearest ${religion.noun}', style: text.labelMedium),
         const SizedBox(height: 2),
-        Text(first.title, style: text.headlineSmall),
+        LargeTitle(first.title, text.headlineSmall!),
       ],
     );
-    final distance = Text(
+    final distance = LargeTitle(
       _distance(first)!,
-      style: text.headlineSmall!.copyWith(color: colors.primary),
+      text.headlineSmall!.copyWith(color: colors.primary),
     );
     final directions = FilledButton.icon(
       onPressed: () => onDirections(first),
@@ -630,9 +628,9 @@ class _List extends StatelessWidget {
                 child: Semantics(
                   header: true,
                   liveRegion: true,
-                  child: Text(
+                  child: LargeTitle(
                     '${panel.religion.title} near you',
-                    style: Theme.of(context).textTheme.headlineSmall,
+                    Theme.of(context).textTheme.headlineSmall!,
                   ),
                 ),
               ),

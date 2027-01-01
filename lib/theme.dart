@@ -38,6 +38,21 @@ const _corners = RoundedRectangleBorder(
   borderRadius: BorderRadius.all(Radius.circular(kRadius)),
 );
 
+/// Large titles are big to begin with, so they grow less than other text.
+/// Everything else follows the phone's setting in full.
+class LargeTitle extends StatelessWidget {
+  const LargeTitle(this.words, this.style, {super.key});
+
+  final String words;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) => MediaQuery.withClampedTextScaling(
+    maxScaleFactor: 1.3,
+    child: Text(words, style: style),
+  );
+}
+
 /// A religion's or a setting's icon on the tint colour.
 class IconTile extends StatelessWidget {
   const IconTile(this.icon, {super.key, this.size = 42});
@@ -169,7 +184,7 @@ ThemeData buildTheme(Brightness brightness) {
     ),
     sliderTheme: SliderThemeData(
       activeTrackColor: accent,
-      inactiveTrackColor: tint,
+      inactiveTrackColor: accent.withValues(alpha: 0.24),
       thumbColor: accent,
       activeTickMarkColor: Colors.transparent,
       inactiveTickMarkColor: Colors.transparent,

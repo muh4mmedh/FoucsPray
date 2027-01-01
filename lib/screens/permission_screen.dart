@@ -10,7 +10,7 @@ import 'iphone_setup_screen.dart';
 /// Google Play requires this wording before background location is requested.
 const locationDisclosure =
     'Silent Pray uses your location to notice when you arrive at a place of '
-    'worship and quiet your phone, even when the app is closed or not in use.';
+    'worship and quiet your phone, even when the app is closed or not in\u{a0}use.';
 
 enum _Problem { locationOff, whileUsing, notifications, always, unavailable }
 
@@ -145,9 +145,9 @@ class _PermissionScreenState extends State<PermissionScreen> {
             const SizedBox(height: 24),
             Semantics(
               header: true,
-              child: Text(
-                'Let the app notice when you arrive',
-                style: theme.textTheme.headlineMedium,
+              child: LargeTitle(
+                'Let the app notice when you\u{a0}arrive',
+                theme.textTheme.headlineMedium!,
               ),
             ),
             const SizedBox(height: kGap),

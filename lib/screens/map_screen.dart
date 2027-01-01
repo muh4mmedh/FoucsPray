@@ -981,13 +981,13 @@ class _Pill extends StatelessWidget {
     final colors = theme.colorScheme;
     // A label over the map: it grows with large text, but not without end.
     return MediaQuery.withClampedTextScaling(
-      maxScaleFactor: 1.3,
+      maxScaleFactor: 1.2,
       child: Semantics(
         liveRegion: true,
         container: true,
         child: Container(
           constraints: const BoxConstraints(minHeight: 52),
-          padding: const EdgeInsets.fromLTRB(16, 8, 20, 8),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
           decoration: BoxDecoration(
             color: colors.surfaceContainer,
             borderRadius: BorderRadius.circular(26),
@@ -1001,7 +1001,7 @@ class _Pill extends StatelessWidget {
                 size: 22,
                 color: colors.primary,
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Flexible(child: Text(label, style: theme.textTheme.titleSmall)),
             ],
           ),

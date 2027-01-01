@@ -37,9 +37,9 @@ class _ReligionScreenState extends State<ReligionScreen> {
                 children: [
                   Semantics(
                     header: true,
-                    child: Text(
-                      'Which places should be quiet?',
-                      style: text.headlineMedium,
+                    child: LargeTitle(
+                      'Which places should be\u{a0}quiet?',
+                      text.headlineMedium!,
                     ),
                   ),
                   const SizedBox(height: 12),
