@@ -252,7 +252,18 @@ void main() {
 
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
-    expect(find.text('When you arrive'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Remind me to go quiet'), 100);
+    await tester.ensureVisible(find.text('Remind me to go quiet'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remind me to go quiet'));
+    expect(settings.remindOthers, isFalse);
+    await tester.scrollUntilVisible(find.text('Churches'), 100);
+    await tester.ensureVisible(find.text('Churches'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Churches'));
+    await tester.pumpAndSettle();
+    expect(settings.alsoQuiet, {Religion.christianity});
+    await tester.scrollUntilVisible(find.text('When you arrive'), 200);
     await tester.scrollUntilVisible(
       find.textContaining('OpenStreetMap contributors'),
       200,

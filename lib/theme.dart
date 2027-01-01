@@ -38,6 +38,28 @@ const _corners = RoundedRectangleBorder(
   borderRadius: BorderRadius.all(Radius.circular(kRadius)),
 );
 
+/// A religion's or a setting's icon on the tint colour.
+class IconTile extends StatelessWidget {
+  const IconTile(this.icon, {super.key, this.size = 42});
+
+  final IconData icon;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: colors.primaryContainer,
+        borderRadius: BorderRadius.circular(kTileRadius),
+      ),
+      child: Icon(icon, size: size * 0.55, color: colors.primary),
+    );
+  }
+}
+
 ThemeData buildTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
   final accent = Color(dark ? 0xFF86D9C6 : 0xFF0E5A4F);
@@ -107,6 +129,9 @@ ThemeData buildTheme(Brightness brightness) {
       bodyMedium: style(15, FontWeight.w400, 1.4, muted),
       labelLarge: style(16, FontWeight.w600),
       labelMedium: style(14, FontWeight.w500, 1.3, muted),
+    ),
+    actionIconTheme: ActionIconThemeData(
+      backButtonIconBuilder: (_) => const Icon(Icons.arrow_back_rounded),
     ),
     appBarTheme: AppBarTheme(
       backgroundColor: page,

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../places.dart';
 import '../settings.dart';
 import '../theme.dart';
 import 'iphone_setup_screen.dart';
@@ -92,14 +93,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
+      appBar: AppBar(),
       body: SafeArea(
         child: ListenableBuilder(
           listenable: widget.settings,
           builder: (context, _) => ListView(
-            padding: const EdgeInsets.fromLTRB(kGap, 0, kGap, 32),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
             children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  'Settings',
+                  style: Theme.of(context).textTheme.headlineMedium,
+                ),
+              ),
               ..._religion(context),
+              ..._others(context),
               ..._sound(context),
               ..._added(context),
               ..._about(context),
@@ -111,12 +120,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _heading(BuildContext context, String title) => Padding(
-    padding: const EdgeInsets.fromLTRB(4, 24, 4, 8),
+    padding: const EdgeInsets.fromLTRB(4, 28, 4, 10),
     child: Semantics(
       header: true,
       child: Text(title, style: Theme.of(context).textTheme.titleMedium),
     ),
   );
+
+  Widget _note(BuildContext context, String words) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
+    child: Text(words, style: Theme.of(context).textTheme.bodyMedium),
+  );
+
+  /// Large text needs the width more than the pictures.
+  Widget? _tile(BuildContext context, IconData icon) =>
+      MediaQuery.textScalerOf(context).scale(10) > 13 ? null : IconTile(icon);
+
+  void _push(Widget screen) =>
+      Navigator.of(context)
+          .push(MaterialPageRoute<void>(builder: (_) => screen));
 
   List<Widget> _religion(BuildContext context) {
     final religion = widget.settings.religion;
@@ -125,17 +147,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (religion != null)
         Card(
           child: ListTile(
-            leading: Icon(religion.icon),
+            leading: _tile(context, religion.icon),
             title: Text(religion.label),
             subtitle: const Text('Change'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => ReligionScreen(settings: widget.settings),
-              ),
-            ),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => _push(ReligionScreen(settings: widget.settings)),
           ),
         ),
+    ];
+  }
+
+  List<Widget> _others(BuildContext context) {
+    final settings = widget.settings;
+    return [
+      _heading(context, 'Other places of worship'),
+      Card(
+        child: SwitchListTile(
+          title: const Text('Remind me to go quiet'),
+          value: settings.remindOthers,
+          onChanged: (on) => settings.remindOthers = on,
+        ),
+      ),
+      _note(
+        context,
+        'You get a notification when you arrive at another religion\'s place.'
+        '${_iPhone ? '' : ' Switching this off and on again brings back '
+                  'places where you chose Not here.'}',
+      ),
+      _heading(context, 'Go quiet by itself at'),
+      Card(
+        child: Column(
+          children: [
+            for (final religion in Religion.values)
+              if (religion != settings.religion)
+                SwitchListTile(
+                  secondary: _tile(context, religion.icon),
+                  title: Text(religion.title),
+                  value: settings.alsoQuiet.contains(religion),
+                  onChanged: (on) => settings.alsoQuiet = on
+                      ? settings.alsoQuiet.union({religion})
+                      : settings.alsoQuiet.difference({religion}),
+                ),
+          ],
+        ),
+      ),
+      _note(context, 'Useful for weddings, funerals and visits.'),
     ];
   }
 
@@ -146,15 +202,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (_iPhone)
         Card(
           child: ListTile(
-            leading: const Icon(Icons.do_not_disturb_on_outlined),
+            leading: _tile(context, Icons.do_not_disturb_on_rounded),
             title: const Text('Do Not Disturb'),
             subtitle: const Text('Set up the shortcut'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => const IphoneSetupScreen(),
-              ),
-            ),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => _push(const IphoneSetupScreen()),
           ),
         )
       else
@@ -175,10 +227,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
       if (!_iPhone && mode != QuietMode.vibrate && _access == false) ...[
-        const SizedBox(height: 8),
-        Text(
+        _note(
+          context,
           'Without Do Not Disturb access the phone will vibrate instead.',
-          style: Theme.of(context).textTheme.bodyMedium,
         ),
         Align(
           alignment: Alignment.centerLeft,
@@ -197,19 +248,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _heading(context, 'Places you added'),
       Card(
         child: places.isEmpty
-            ? const ListTile(
-                leading: Icon(Icons.add_location_alt_outlined),
-                title: Text('None yet'),
-                subtitle: Text('Hold the map to add a missing place.'),
+            ? ListTile(
+                leading: _tile(context, Icons.add_location_alt_rounded),
+                title: const Text('None yet'),
+                subtitle: const Text('Hold the map to add a missing place.'),
               )
             : Column(
                 children: [
                   for (final place in places)
                     ListTile(
-                      leading: Icon(place.religion.icon),
+                      leading: _tile(context, place.religion.icon),
                       title: Text(place.title),
                       trailing: IconButton(
-                        icon: const Icon(Icons.delete_outline),
+                        icon: const Icon(Icons.delete_outline_rounded),
                         tooltip: 'Remove ${place.title}',
                         onPressed: () =>
                             widget.settings.removeCustomPlace(place.id),
@@ -222,17 +273,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   List<Widget> _about(BuildContext context) {
-    final style = Theme.of(context).textTheme.bodyMedium;
     return [
       _heading(context, 'About'),
-      Text(
+      _note(
+        context,
         'No account is needed. Your religion, added places and location stay '
         'on this phone. The map provider can see which area you are viewing.',
-        style: style,
       ),
-      const SizedBox(height: 12),
-      Text('Map data © OpenStreetMap contributors', style: style),
-      Text('Map background by OpenFreeMap', style: style),
+      _note(
+        context,
+        'Map data © OpenStreetMap contributors\nMap background by OpenFreeMap',
+      ),
     ];
   }
 }

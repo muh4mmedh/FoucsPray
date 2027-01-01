@@ -576,7 +576,6 @@ class _PlaceRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final text = theme.textTheme;
-    final colors = theme.colorScheme;
     final large = MediaQuery.textScalerOf(context).scale(10) > 13;
     final away = distance == null
         ? null
@@ -588,15 +587,7 @@ class _PlaceRow extends StatelessWidget {
         child: Row(
           children: [
             if (!large) ...[
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: colors.primaryContainer,
-                  borderRadius: BorderRadius.circular(kTileRadius),
-                ),
-                child: Icon(place.religion.icon, color: colors.primary),
-              ),
+              IconTile(place.religion.icon),
               const SizedBox(width: 14),
             ],
             Expanded(

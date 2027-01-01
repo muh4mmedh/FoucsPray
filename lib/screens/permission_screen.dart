@@ -140,11 +140,7 @@ class _PermissionScreenState extends State<PermissionScreen> {
           children: [
             Align(
               alignment: Alignment.centerLeft,
-              child: Icon(
-                Icons.location_on_outlined,
-                size: 56,
-                color: colors.primary,
-              ),
+              child: const IconTile(Icons.location_on_rounded, size: 72),
             ),
             const SizedBox(height: 24),
             Semantics(

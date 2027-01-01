@@ -93,20 +93,18 @@ class _Choice extends StatelessWidget {
     final colors = theme.colorScheme;
     // With large text the icon sits above the words, so names keep the width.
     final stacked = MediaQuery.textScalerOf(context).scale(10) > 13;
-    final places =
-        religion.placesLabel[0].toUpperCase() +
-        religion.placesLabel.substring(1);
-
-    final icon = Icon(religion.icon, size: 32, color: colors.primary);
+    final icon = IconTile(religion.icon, size: 52);
     final mark = Icon(
-      selected ? Icons.check_circle : Icons.circle_outlined,
+      selected
+          ? Icons.check_circle_rounded
+          : Icons.radio_button_unchecked_rounded,
       color: selected ? colors.primary : colors.outline,
     );
     final words = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(religion.label, style: theme.textTheme.titleMedium),
-        Text(places, style: theme.textTheme.bodyMedium),
+        Text(religion.title, style: theme.textTheme.bodyMedium),
       ],
     );
 
@@ -115,7 +113,7 @@ class _Choice extends StatelessWidget {
       selected: selected,
       inMutuallyExclusiveGroup: true,
       child: Card(
-        color: selected ? colors.primaryContainer : null,
+        color: selected ? colors.primaryContainer : colors.surfaceContainer,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(kRadius),
           side: BorderSide(

@@ -137,7 +137,12 @@ class _Steps extends StatelessWidget {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('${index + 1}.', style: text.titleSmall),
+                    Text(
+                      '${index + 1}.',
+                      style: text.titleMedium!.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
                     const SizedBox(width: 12),
                     Expanded(child: Text(step, style: text.bodyLarge)),
                   ],
