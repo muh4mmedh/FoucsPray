@@ -125,9 +125,11 @@ void main() {
         };
       });
 
-      final status = await const Quiet().configure(QuietMode.dnd, [
-        parsePlaces(_json)[1],
-      ]);
+      final status = await const Quiet().configure(
+        QuietMode.dnd,
+        [parsePlaces(_json)[1]],
+        reminders: [parsePlaces(_json)[1]],
+      );
 
       expect(sent!.method, 'configure');
       expect(sent!.arguments, {
@@ -139,6 +141,15 @@ void main() {
             'lat': 7.29,
             'lng': 80.63,
             'radius': 400,
+            'remind': false,
+          },
+          {
+            'id': 'w2',
+            'name': 'a Buddhist temple',
+            'lat': 7.29,
+            'lng': 80.63,
+            'radius': 400,
+            'remind': true,
           },
         ],
       });

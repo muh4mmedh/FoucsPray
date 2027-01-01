@@ -8,6 +8,7 @@ class QuietStatus {
     this.watching = 0,
     this.insideName,
     this.quieted = false,
+    this.remind = false,
     this.lat,
     this.lng,
   });
@@ -16,6 +17,7 @@ class QuietStatus {
     watching: (map['watching'] as num?)?.toInt() ?? 0,
     insideName: map['insideName'] as String?,
     quieted: map['quieted'] == true,
+    remind: map['remind'] == true,
     lat: (map['lat'] as num?)?.toDouble(),
     lng: (map['lng'] as num?)?.toDouble(),
   );
@@ -23,6 +25,9 @@ class QuietStatus {
   final int watching;
   final String? insideName;
   final bool quieted;
+
+  /// Inside another religion's place with the sound on.
+  final bool remind;
   final double? lat;
   final double? lng;
 }
@@ -44,24 +49,39 @@ class Quiet {
 
   static const channel = MethodChannel('silent_pray/quiet');
 
-  Future<QuietStatus?> configure(QuietMode mode, List<Place> places) =>
-      _status('configure', {
-        'mode': mode.name,
-        'places': [
-          for (final place in places)
-            {
-              'id': place.id,
-              'name': place.title,
-              'lat': place.lat,
-              'lng': place.lng,
-              'radius': place.radius,
-            },
-        ],
-      });
+  Future<QuietStatus?> configure(
+    QuietMode mode,
+    List<Place> places, {
+    List<Place> reminders = const [],
+  }) => _status('configure', {
+    'mode': mode.name,
+    'places': [
+      for (final place in places) _place(place, place.title, false),
+      // The phone writes "You are at <name>".
+      for (final place in reminders)
+        _place(
+          place,
+          place.name.isEmpty ? 'a ${place.religion.noun}' : place.name,
+          true,
+        ),
+    ],
+  });
+
+  Map<String, Object> _place(Place place, String name, bool remind) => {
+    'id': place.id,
+    'name': name,
+    'lat': place.lat,
+    'lng': place.lng,
+    'radius': place.radius,
+    'remind': remind,
+  };
 
   Future<QuietStatus?> status() => _status('status');
 
   Future<QuietStatus?> restore() => _status('restore');
+
+  /// Android: go quiet at the reminder place the phone is in.
+  Future<QuietStatus?> quietNow() => _status('quietNow');
 
   /// Android: asks to turn on location, with Google's Location Accuracy.
   Future<bool> turnOnLocation() => _bool('turnOnLocation');

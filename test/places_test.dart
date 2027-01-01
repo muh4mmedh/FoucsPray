@@ -152,6 +152,31 @@ void main() {
     expect(mixed.alsoQuiet, {Religion.hinduism});
   });
 
+  test('other religions only remind, unless switched on or turned off', () async {
+    final settings = await _settings();
+    settings
+      ..religion = Religion.islam
+      ..customPlaces = [_place('c1', religion: Religion.christianity)];
+    expect(settings.remindOthers, isTrue);
+    expect(settings.reminderPlaces(all).map((p) => p.id), ['x', 'h']);
+    settings
+      ..alsoQuiet = {Religion.christianity}
+      ..offIds = {'h'};
+    expect(settings.reminderPlaces(all), isEmpty);
+    settings
+      ..alsoQuiet = {}
+      ..offIds = {}
+      ..setRadius(all[1], 300);
+    expect(settings.reminderPlaces(all).first.radius, 300);
+    settings.remindOthers = false;
+    expect(settings.reminderPlaces(all), isEmpty);
+    expect((await AppSettings.load()).remindOthers, isFalse);
+    expect(
+      (await _settings({'remindOthers': 'no'})).remindOthers,
+      isTrue,
+    );
+  });
+
   test('settings written by 0.1.x still load', () async {
     final settings = await _settings({
       'religion': 'islam',
@@ -166,5 +191,6 @@ void main() {
     expect(settings.onboarded, isTrue);
     expect(settings.alsoQuiet, isEmpty);
     expect(settings.radii, isEmpty);
+    expect(settings.remindOthers, isTrue);
   });
 }

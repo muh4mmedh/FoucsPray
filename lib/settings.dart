@@ -24,6 +24,7 @@ class AppSettings extends ChangeNotifier {
   List<Place> _customPlaces = [];
   bool _onboarded = false;
   Set<Religion> _alsoQuiet = {};
+  bool _remindOthers = true;
   Map<String, int> _radii = {};
 
   /// iOS does not watch smaller circles reliably.
@@ -65,6 +66,9 @@ class AppSettings extends ChangeNotifier {
     }
 
     _onboarded = _prefs.get('onboarded') == true;
+
+    // On unless switched off, also for people updating.
+    _remindOthers = _prefs.get('remindOthers') != false;
 
     final also = _prefs.get('alsoQuiet');
     if (also is List) {
@@ -111,6 +115,15 @@ class AppSettings extends ChangeNotifier {
   void _saveAlsoQuiet(Set<Religion> value) {
     _alsoQuiet = {...value}..remove(_religion);
     _prefs.setStringList('alsoQuiet', [for (final r in _alsoQuiet) r.name]);
+  }
+
+  /// Whether arriving at another religion's place sends a reminder.
+  bool get remindOthers => _remindOthers;
+  set remindOthers(bool value) {
+    if (value == _remindOthers) return;
+    _remindOthers = value;
+    _prefs.setBool('remindOthers', value);
+    notifyListeners();
   }
 
   /// Circle sizes the user changed, by place id.
@@ -190,6 +203,19 @@ class AppSettings extends ChangeNotifier {
         _radii.containsKey(place.id)
             ? place.withRadius(radiusOf(place))
             : place,
+  ];
+
+  /// Other religions' places that only remind: not on the map, never quiet by
+  /// themselves.
+  List<Place> reminderPlaces(List<Place> all) => [
+    if (_remindOthers)
+      for (final place in all)
+        if (place.religion != _religion &&
+            !_alsoQuiet.contains(place.religion) &&
+            !_offIds.contains(place.id))
+          _radii.containsKey(place.id)
+              ? place.withRadius(radiusOf(place))
+              : place,
   ];
 
   List<Place> activePlaces(List<Place> all) => [
