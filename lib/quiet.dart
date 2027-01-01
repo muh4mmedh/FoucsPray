@@ -27,8 +27,7 @@ class QuietStatus {
   final double? lng;
 }
 
-/// code is location_permission, location_off, location_accuracy (Android) or
-/// watch_failed.
+/// code is location_permission, location_off or watch_failed.
 class QuietException implements Exception {
   const QuietException(this.code);
 

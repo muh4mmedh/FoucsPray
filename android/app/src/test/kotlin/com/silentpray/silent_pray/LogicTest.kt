@@ -83,23 +83,78 @@ class LogicTest {
         assertEquals(Action.NONE, Visit().leave(setOf("a")).second)
     }
 
-    // i * 0.001 degrees of latitude is about i * 111 m.
-    private fun line(count: Int, step: Double = 0.001) =
-        (1..count).map { Place("n$it", "", it * step, 0.0, 100f) }
+    // 0.001 degrees of latitude is about 111 m.
+    private val a = Place("a", "A", 0.0, 0.0, 100f)
+    private val b = Place("b", "B", 0.01, 0.0, 100f)
+    private val places = listOf(a, b)
+    private fun fix(lat: Double, timeMs: Long = 0, accuracy: Float = 10f) = Fix(lat, 0.0, accuracy, timeMs)
 
     @Test fun distanceIsInMetres() {
         assertEquals(111_195.0, distanceM(0.0, 0.0, 1.0, 0.0), 100.0)
     }
 
-    @Test fun watchesTheNearest99() {
-        val watch = chooseWatch(line(500).reversed(), 0.0, 0.0)
-        assertEquals((1..99).map { "n$it" }, watch.places.map { it.id })
-        assertEquals(distanceM(0.0, 0.0, 0.1, 0.0) - 200, watch.perimeterM, 0.001)
+    @Test fun nearestEdgeIsDistanceLessRadius() {
+        assertEquals(-100.0, nearestEdgeM(places, 0.0, 0.0), 0.1)
+        assertEquals(distanceM(0.007, 0.0, 0.01, 0.0) - 100, nearestEdgeM(places, 0.007, 0.0), 0.1)
     }
 
-    @Test fun perimeterStaysWithinItsLimits() {
-        assertEquals(50_000.0, chooseWatch(line(99), 0.0, 0.0).perimeterM, 0.0)
-        assertEquals(500.0, chooseWatch(line(100, 0.000001), 0.0, 0.0).perimeterM, 0.0)
-        assertEquals(50_000.0, chooseWatch(line(100, 0.1), 0.0, 0.0).perimeterM, 0.0)
+    @Test fun checksMoreOftenWhenNearAndMoving() {
+        assertEquals(20_000L, nextCheck(500.0, 30.0))
+        assertEquals(20_000L, nextCheck(-50.0, 200.0))
+        assertEquals(60_000L, nextCheck(500.0, 29.0))
+        assertEquals(60_000L, nextCheck(501.0, 200.0))
+        assertEquals(60_000L, nextCheck(3_000.0, 0.0))
+    }
+
+    @Test fun checksLessOftenFarAway() {
+        assertEquals(120_040L, nextCheck(3_001.0, 0.0))
+        assertEquals(200_000L, nextCheck(5_000.0, 0.0))
+        assertEquals(300_000L, nextCheck(50_000.0, 500.0))
+    }
+
+    @Test fun arrivesAfterAMinuteInside() {
+        val first = step(places, emptySet(), emptyMap(), fix(0.0, 1_000))
+        assertEquals(mapOf("a" to 1_000L), first.clocks)
+        assertEquals(emptySet<String>(), first.arrived)
+        val early = step(places, emptySet(), first.clocks, fix(0.0, 60_999))
+        assertEquals(emptySet<String>(), early.arrived)
+        assertEquals(first.clocks, early.clocks)
+        val later = step(places, emptySet(), early.clocks, fix(0.0, 61_000))
+        assertEquals(setOf("a"), later.arrived)
+        assertEquals(emptyMap<String, Long>(), later.clocks)
+    }
+
+    @Test fun drivingPastClearsTheClock() {
+        val inside = step(places, emptySet(), emptyMap(), fix(0.0, 0))
+        val past = step(places, emptySet(), inside.clocks, fix(0.002, 20_000))
+        assertEquals(emptyMap<String, Long>(), past.clocks)
+        assertEquals(emptySet<String>(), step(places, emptySet(), past.clocks, fix(0.0, 90_000)).arrived)
+    }
+
+    @Test fun vagueFixesDecideNothing() {
+        assertEquals(emptyMap<String, Long>(), step(places, emptySet(), emptyMap(), fix(0.0, 0, 101f)).clocks)
+        val running = mapOf("a" to 0L)
+        assertEquals(running, step(places, emptySet(), running, fix(0.002, 90_000, 101f)).clocks)
+        assertEquals(emptySet<String>(), step(places, emptySet(), running, fix(0.0, 90_000, 101f)).arrived)
+        assertEquals(emptySet<String>(), step(places, setOf("a"), emptyMap(), fix(0.005, 0, 101f)).left)
+    }
+
+    @Test fun leavesOnlyWellOutside() {
+        // 0.0012 degrees is 133 m, inside the 50 m margin; 0.0015 is 167 m.
+        assertEquals(emptySet<String>(), step(places, setOf("a"), emptyMap(), fix(0.0012)).left)
+        assertEquals(setOf("a"), step(places, setOf("a"), emptyMap(), fix(0.0015)).left)
+    }
+
+    @Test fun noWaitWhenTheAppIsOpen() {
+        assertEquals(setOf("a"), step(places, emptySet(), emptyMap(), fix(0.0), dwellMs = 0).arrived)
+    }
+
+    @Test fun forgetsClocksOfDroppedPlaces() {
+        assertEquals(emptyMap<String, Long>(), step(places, emptySet(), mapOf("z" to 0L), fix(0.005)).clocks)
+    }
+
+    @Test fun oldFixesAreNotUsed() {
+        assertTrue(isFresh(fix(0.0, 1_000), 121_000))
+        assertFalse(isFresh(fix(0.0, 1_000), 121_001))
     }
 }

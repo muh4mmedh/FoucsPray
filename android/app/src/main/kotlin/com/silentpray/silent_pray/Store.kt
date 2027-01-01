@@ -72,11 +72,7 @@ class Store(context: Context) {
     private fun sound(key: String) =
         SoundState(prefs.getInt(key + "Ringer", RINGER_NORMAL), prefs.getInt(key + "Filter", FILTER_ALL))
 
-    var watching: Int
-        get() = prefs.getInt("watching", 0)
-        set(value) = save { putInt("watching", value) }
-
-    /** Where the phone was when the watch list was last built. */
+    /** Where the phone was last seen. */
     var centre: Pair<Double, Double>?
         get() {
             val lat = prefs.getString("lat", null) ?: return null

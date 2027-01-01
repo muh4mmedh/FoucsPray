@@ -23,7 +23,7 @@ Phones ring during prayers. The user picks a religion, sees its places of worshi
 | Switching | Automatic | iOS 27 or newer: automatic after a one-time setup. Older: one tap on the arrival notification |
 | Modes | Vibrate, silent, Do Not Disturb | Do Not Disturb only |
 | Leaving | Automatic | The Shortcut turns Do Not Disturb off when the person leaves, and the app sends a reminder to check |
-| Places watched at once | Up to 100 | Up to 20 |
+| Places watched at once | All of them, by a small service that checks the location | Up to 20 |
 
 No public Apple way for an app to change silent mode or Do Not Disturb was found, and no configuration profile setting for it. On iOS 27 or newer, a Shortcuts automation can start from the app's own "Arrived at" notification and turn Do Not Disturb on, so the user sets it up once for all places. This comes from published guides and is not yet tested with this app on an iPhone. On older versions, a location schedule under Settings, Focus makes a place visited often automatic. The app watches the nearest places and refreshes the list as the user moves.
 

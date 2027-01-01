@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' show Point, max;
 import 'dart:ui' as ui;
@@ -54,6 +55,9 @@ class _MapScreenState extends State<MapScreen> {
   bool? _always;
   bool? _locationOn;
   bool? _dndAccess;
+  bool? _batteryFree;
+  // "Not now" on the battery card holds until the app is started again.
+  static bool _batteryLater = false;
   bool _offline = false;
 
   MapLibreMapController? _map;
@@ -65,6 +69,7 @@ class _MapScreenState extends State<MapScreen> {
 
   bool _syncing = false;
   bool _syncAgain = false;
+  Timer? _poll;
 
   AppSettings get _settings => widget.settings;
   bool get _iPhone => defaultTargetPlatform == TargetPlatform.iOS;
@@ -72,7 +77,11 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(onResume: _onResume);
+    _lifecycle = AppLifecycleListener(
+      onResume: _onResume,
+      onHide: _stopPolling,
+    );
+    _startPolling();
     _settings.addListener(_onSettingsChanged);
     _loadPlaces();
     _checkOnline();
@@ -92,6 +101,7 @@ class _MapScreenState extends State<MapScreen> {
 
   @override
   void dispose() {
+    _stopPolling();
     _lifecycle.dispose();
     _settings.removeListener(_onSettingsChanged);
     super.dispose();
@@ -118,7 +128,39 @@ class _MapScreenState extends State<MapScreen> {
     _sync();
   }
 
+  /// The phone arrives and leaves while the card is on screen, so ask it often.
+  void _startPolling() {
+    _poll ??= Timer.periodic(const Duration(seconds: 5), (_) => _readStatus());
+  }
+
+  void _stopPolling() {
+    _poll?.cancel();
+    _poll = null;
+  }
+
+  Future<void> _readStatus() async {
+    if (_places == null || _syncing) return;
+    final QuietStatus? status;
+    try {
+      status = await _quiet.status();
+    } on QuietException {
+      return; // Keep the last card.
+    }
+    if (!mounted || _syncing || status == null) return;
+    final old = _status;
+    if (old != null &&
+        old.watching == status.watching &&
+        old.insideName == status.insideName &&
+        old.quieted == status.quieted &&
+        old.lat == status.lat &&
+        old.lng == status.lng) {
+      return;
+    }
+    setState(() => _status = status);
+  }
+
   Future<void> _onResume() async {
+    _startPolling();
     final wasOffline = _offline;
     await _checkOnline();
     // A style that could not be fetched does not retry by itself.
@@ -180,13 +222,16 @@ class _MapScreenState extends State<MapScreen> {
       }
     }
 
-    bool? whileUsing, always, locationOn, dndAccess;
+    bool? whileUsing, always, locationOn, dndAccess, batteryFree;
     try {
       whileUsing = await Permission.locationWhenInUse.isGranted;
       always = await Permission.locationAlways.isGranted;
       locationOn = await Permission.locationWhenInUse.serviceStatus.isEnabled;
       if (!_iPhone) {
         dndAccess = await Permission.accessNotificationPolicy.isGranted;
+      }
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        batteryFree = await Permission.ignoreBatteryOptimizations.isGranted;
       }
     } on MissingPluginException {
       // Nothing to read on this platform.
@@ -202,6 +247,7 @@ class _MapScreenState extends State<MapScreen> {
       _always = always;
       _locationOn = locationOn;
       _dndAccess = dndAccess;
+      _batteryFree = batteryFree;
     });
     final lat = status?.lat, lng = status?.lng;
     if (lat != null && lng != null) await _centreOnce(LatLng(lat, lng));
@@ -218,6 +264,15 @@ class _MapScreenState extends State<MapScreen> {
 
   Future<void> _turnOnLocation() async {
     await _quiet.turnOnLocation();
+    await _sync();
+  }
+
+  Future<void> _allowBattery() async {
+    try {
+      await Permission.ignoreBatteryOptimizations.request();
+    } on PlatformException catch (e) {
+      debugPrint('Battery request failed: ${e.code}');
+    }
     await _sync();
   }
 
@@ -537,6 +592,9 @@ class _MapScreenState extends State<MapScreen> {
                     locationOff: _locationOn == false,
                     offline: _offline,
                     iPhone: _iPhone,
+                    batteryLimited: _batteryFree == false && !_batteryLater,
+                    onAllowBattery: _allowBattery,
+                    onBatteryLater: () => setState(() => _batteryLater = true),
                     onRestore: _turnSoundBackOn,
                     onAllow: () => _push(PermissionScreen(settings: _settings)),
                     onRetry: _loadFailed ? _loadPlaces : _sync,
@@ -567,6 +625,9 @@ class StatusCard extends StatelessWidget {
     required this.onDoNotDisturb,
     required this.onSetUp,
     required this.onTurnOnLocation,
+    required this.onAllowBattery,
+    required this.onBatteryLater,
+    this.batteryLimited = false,
     this.error,
     this.loading = false,
     this.loadFailed = false,
@@ -592,6 +653,9 @@ class StatusCard extends StatelessWidget {
   final VoidCallback onDoNotDisturb;
   final VoidCallback onSetUp;
   final VoidCallback onTurnOnLocation;
+  final bool batteryLimited;
+  final VoidCallback onAllowBattery;
+  final VoidCallback onBatteryLater;
 
   @override
   Widget build(BuildContext context) {
@@ -654,11 +718,6 @@ class StatusCard extends StatelessWidget {
       actions = iPhone
           ? [button('Try again', onRetry)]
           : [button('Turn on location', onTurnOnLocation)];
-    } else if (error == 'location_accuracy') {
-      icon = Icons.location_searching;
-      title = 'Location Accuracy is off';
-      detail = 'Your phone needs it to notice when you arrive.';
-      actions = [button('Turn on', onTurnOnLocation)];
     } else if (error != null) {
       icon = Icons.error_outline;
       title = 'Could not start watching';
@@ -679,11 +738,21 @@ class StatusCard extends StatelessWidget {
         title = 'No places to watch';
         detail = 'Hold the map to add one.';
       }
+    } else if (batteryLimited) {
+      icon = Icons.battery_alert_outlined;
+      title = 'Let the app keep running';
+      detail =
+          'Some phones stop it to save battery. Then it cannot notice when '
+          'you arrive.';
+      actions = [
+        button('Allow', onAllowBattery),
+        TextButton(onPressed: onBatteryLater, child: const Text('Not now')),
+      ];
     } else {
       final count = status.watching;
       title = count == 1
-          ? 'Watching 1 place near you'
-          : 'Watching $count ${religion.placesLabel} near you';
+          ? 'Watching 1 place'
+          : 'Watching $count ${religion.placesLabel}';
       detail = 'Hold the map to add a missing place.';
     }
 

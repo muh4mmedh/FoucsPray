@@ -88,19 +88,17 @@ class Sound(private val context: Context, private val store: Store) {
         }
     }
 
-    /** Shown while the app holds the phone quiet. Also used to put it back after a restart. */
+    /** The one notification: the watching service's, and also up while a visit is quiet. */
     fun refreshNotification() {
-        val visit = store.visit
-        if (!visit.quieted) {
+        if (store.visit.quieted || WatchService.running) {
+            // Without the notification permission Android drops this silently.
+            notifications.notify(ID, notification())
+        } else {
             notifications.cancel(ID)
-            return
         }
-        val name = store.places.firstOrNull { it.id in visit.inside }?.name.orEmpty()
-        val state = when (store.appliedMode) {
-            "dnd" -> "Do Not Disturb on"
-            "silent" -> "On silent"
-            else -> "On vibrate"
-        }
+    }
+
+    fun notification(): Notification {
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             notifications.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Quiet at places of worship", NotificationManager.IMPORTANCE_LOW),
@@ -111,16 +109,28 @@ class Sound(private val context: Context, private val store: Store) {
             Notification.Builder(context).setPriority(Notification.PRIORITY_LOW)
         }
         builder.setSmallIcon(R.drawable.ic_quiet)
-            .setContentTitle(if (name.isEmpty()) state else "$state at $name")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+        context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
+            builder.setContentIntent(PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE))
+        }
+        val visit = store.visit
+        if (!visit.quieted) {
+            return builder.setContentTitle("Silent Pray is on")
+                .setContentText("Your phone goes quiet when you arrive.")
+                .build()
+        }
+        val name = store.places.firstOrNull { it.id in visit.inside }?.name.orEmpty()
+        val state = when (store.appliedMode) {
+            "dnd" -> "Do Not Disturb on"
+            "silent" -> "On silent"
+            else -> "On vibrate"
+        }
+        builder.setContentTitle(if (name.isEmpty()) state else "$state at $name")
         if (store.appliedMode != store.mode) {
             val wanted = if (store.mode == "dnd") "Do Not Disturb" else "silent"
             val text = "Allow Do Not Disturb access in the app to use $wanted."
             builder.setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
-        }
-        context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
-            builder.setContentIntent(PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE))
         }
         val restore = PendingIntent.getBroadcast(
             context,
@@ -128,19 +138,17 @@ class Sound(private val context: Context, private val store: Store) {
             Intent(context, EventReceiver::class.java).setAction(EventReceiver.RESTORE),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        builder.addAction(
+        return builder.addAction(
             Notification.Action.Builder(
                 Icon.createWithResource(context, R.drawable.ic_quiet),
                 "Turn sound back on",
                 restore,
             ).build(),
-        )
-        // Without the notification permission Android drops this silently.
-        notifications.notify(ID, builder.build())
+        ).build()
     }
 
-    private companion object {
-        const val CHANNEL = "quiet"
+    companion object {
+        private const val CHANNEL = "quiet"
         const val ID = 1
     }
 }

@@ -15,7 +15,17 @@ const val FILTER_PRIORITY = 2
 
 data class Place(val id: String, val name: String, val lat: Double, val lng: Double, val radius: Float)
 
-data class Watch(val places: List<Place>, val perimeterM: Double)
+data class Fix(val lat: Double, val lng: Double, val accuracyM: Float, val timeMs: Long)
+
+/** [clocks]: since when the phone has been seen inside each place not yet arrived at. */
+data class Step(val clocks: Map<String, Long>, val arrived: Set<String>, val left: Set<String>)
+
+const val DWELL_MS = 60_000L
+/** How often to look while moving near a place, and while waiting out [DWELL_MS]. */
+const val OFTEN_MS = 20_000L
+private const val GOOD_ACCURACY_M = 100
+private const val LEAVE_MARGIN_M = 50
+private const val MAX_AGE_MS = 120_000
 
 /** Great circle distance in metres. */
 fun distanceM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
@@ -26,11 +36,45 @@ fun distanceM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
     return 2 * 6_371_000 * asin(min(1.0, sqrt(a)))
 }
 
-/** The nearest places, and how far the phone may move before the list must be rebuilt. */
-fun chooseWatch(all: List<Place>, lat: Double, lng: Double, max: Int = 99): Watch {
-    val sorted = all.map { it to distanceM(lat, lng, it.lat, it.lng) }.sortedBy { it.second }
-    val perimeter = sorted.getOrNull(max)?.let { (it.second - 200).coerceIn(500.0, 50_000.0) } ?: 50_000.0
-    return Watch(sorted.take(max).map { it.first }, perimeter)
+/** How far the phone is from the edge of the nearest place; negative when inside one. */
+fun nearestEdgeM(places: List<Place>, lat: Double, lng: Double): Double =
+    places.minOfOrNull { distanceM(lat, lng, it.lat, it.lng) - it.radius } ?: Double.POSITIVE_INFINITY
+
+/** Milliseconds until the next position is wanted. [movedM]: the distance since the fix before. */
+fun nextCheck(edgeM: Double, movedM: Double): Long = when {
+    edgeM <= 500 && movedM >= 30 -> OFTEN_MS
+    edgeM <= 3_000 -> 60_000
+    // No sooner than the place could be reached at 25 m/s.
+    else -> (edgeM / 25 * 1000).coerceIn(60_000.0, 300_000.0).toLong()
+}
+
+fun isFresh(fix: Fix, nowMs: Long) = nowMs - fix.timeMs <= MAX_AGE_MS
+
+/**
+ * What one fix means. A place is arrived at when the phone is still inside [dwellMs] after it was
+ * first seen there, and left when the phone is well outside. A vague fix decides nothing.
+ */
+fun step(
+    places: List<Place>,
+    inside: Set<String>,
+    clocks: Map<String, Long>,
+    fix: Fix,
+    dwellMs: Long = DWELL_MS,
+): Step {
+    if (fix.accuracyM > GOOD_ACCURACY_M) return Step(clocks, emptySet(), emptySet())
+    val running = mutableMapOf<String, Long>()
+    val arrived = mutableSetOf<String>()
+    val left = mutableSetOf<String>()
+    for (place in places) {
+        val distance = distanceM(fix.lat, fix.lng, place.lat, place.lng)
+        if (place.id in inside) {
+            if (distance > place.radius + LEAVE_MARGIN_M) left += place.id
+        } else if (distance <= place.radius) {
+            val since = clocks[place.id] ?: fix.timeMs
+            if (fix.timeMs - since >= dwellMs) arrived += place.id else running[place.id] = since
+        }
+    }
+    return Step(running, arrived, left)
 }
 
 enum class Action { NONE, QUIET, RESTORE }

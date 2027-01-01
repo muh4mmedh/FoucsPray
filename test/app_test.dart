@@ -220,7 +220,7 @@ void main() {
     }
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byTooltip('Settings'), findsOneWidget);
-    expect(find.text('Watching 99 mosques near you'), findsOneWidget);
+    expect(find.text('Watching 99 mosques'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
@@ -231,6 +231,43 @@ void main() {
     );
     expect(tester.takeException(), isNull);
     // Linux has no map view, so the screen is tested without the native one.
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('the card follows the phone while the app is open', (
+    tester,
+  ) async {
+    // A cached asset from an earlier test never finishes loading here.
+    rootBundle.clear();
+    var inside = true;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      Quiet.channel,
+      (call) async => {
+        'watching': 99,
+        'quieted': false,
+        'insideName': inside ? 'Grand Mosque' : null,
+      },
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(Quiet.channel, null));
+    final settings = await _settings({'religion': 'islam', 'onboarded': true});
+    await tester.pumpWidget(SilentPrayApp(settings: settings));
+    for (
+      var i = 0;
+      i < 20 && find.textContaining('Grand Mosque').evaluate().isEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+    }
+    expect(find.text("You're at Grand Mosque"), findsOneWidget);
+
+    inside = false;
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text("You're at Grand Mosque"), findsNothing);
+    expect(find.text('Watching 99 mosques'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('pin renders to a PNG', (tester) async {
@@ -291,34 +328,47 @@ void main() {
   testWidgets('status card shows the most urgent state', (tester) async {
     smallPhone(tester);
     var restored = false;
-    Future<void> show({QuietStatus? status, bool needsPermission = false}) =>
-        tester.pumpWidget(
-          MaterialApp(
-            theme: buildTheme(Brightness.dark),
-            home: Scaffold(
-              body: SingleChildScrollView(
-                child: StatusCard(
-                  religion: Religion.islam,
-                  mode: QuietMode.vibrate,
-                  status: status,
-                  needsPermission: needsPermission,
-                  onRestore: () => restored = true,
-                  onAllow: () {},
-                  onRetry: () {},
-                  onDoNotDisturb: () {},
-                  onSetUp: () {},
-                  onTurnOnLocation: () {},
-                ),
-              ),
+    Future<void> show({
+      QuietStatus? status,
+      bool needsPermission = false,
+      bool batteryLimited = false,
+    }) => tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: StatusCard(
+              religion: Religion.islam,
+              mode: QuietMode.vibrate,
+              status: status,
+              needsPermission: needsPermission,
+              batteryLimited: batteryLimited,
+              onAllowBattery: () {},
+              onBatteryLater: () {},
+              onRestore: () => restored = true,
+              onAllow: () {},
+              onRetry: () {},
+              onDoNotDisturb: () {},
+              onSetUp: () {},
+              onTurnOnLocation: () {},
             ),
           ),
-        );
+        ),
+      ),
+    );
 
     await show(status: const QuietStatus(watching: 99));
-    expect(find.text('Watching 99 mosques near you'), findsOneWidget);
+    expect(find.text('Watching 99 mosques'), findsOneWidget);
 
     await show(status: const QuietStatus(watching: 99), needsPermission: true);
     expect(find.text('Allow location'), findsOneWidget);
+    expect(find.text('Let the app keep running'), findsNothing);
+
+    await show(status: const QuietStatus(watching: 99), batteryLimited: true);
+    expect(find.text('Let the app keep running'), findsOneWidget);
+    expect(find.text('Allow'), findsOneWidget);
+    expect(find.text('Not now'), findsOneWidget);
+    expect(tester.takeException(), isNull);
 
     await show(
       status: const QuietStatus(insideName: 'Grand Mosque', quieted: true),

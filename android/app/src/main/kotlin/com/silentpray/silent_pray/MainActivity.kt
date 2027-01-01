@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import com.google.android.gms.common.api.ResolvableApiException
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationServices
@@ -87,34 +88,38 @@ class MainActivity : FlutterActivity() {
             )
         }.distinctBy { it.id }
         val mode = call.argument<String>("mode")!!
-        val fences = Fences(context, store)
         synchronized(Store.lock) {
             // Saved first, so the list is kept even when watching fails below.
             store.places = places
             val sound = Sound(context, store)
             sound.run(store.visit.keepOnly(places.map { it.id }.toSet()))
             sound.changeMode(mode)
-            store.watching = 0
-            if (places.isEmpty()) fences.remove()
+            if (places.isEmpty()) {
+                WatchService.stop(context)
+                sound.refreshNotification()
+            }
         }
         if (places.isEmpty()) return
-        fences.check()
+        WatchService.check(context)
         // Outside the lock: finding the position can take seconds.
-        val centre = fences.locate() ?: throw WatchError("watch_failed", "Could not find your location.")
-        synchronized(Store.lock) { fences.register(centre) }
+        val fix = WatchService.locate(context)
+        if (fix != null && isFresh(fix, SystemClock.elapsedRealtime())) {
+            // The person is looking at the app: no minute of waiting.
+            synchronized(Store.lock) { WatchService.follow(context, store, fix, emptyMap(), 0) }
+        }
+        WatchService.start(context)
     }
 
     private fun status(context: Context, store: Store): Map<String, Any?> {
         val visit = store.visit
-        // Geofences stop working without the permission or with location off.
-        val working = try {
-            Fences(context, store).check()
+        val working = WatchService.running && try {
+            WatchService.check(context)
             true
         } catch (_: WatchError) {
             false
         }
         return mapOf(
-            "watching" to if (working) store.watching else 0,
+            "watching" to if (working) store.places.size else 0,
             "insideName" to store.places.firstOrNull { it.id in visit.inside }?.name,
             "quieted" to visit.quieted,
             "lat" to store.centre?.first,
